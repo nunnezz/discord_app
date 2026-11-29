@@ -38,6 +38,18 @@
        undefined). Precisa vir ANTES do flutter_bootstrap.js. -->
   <script src="https://download.agora.io/sdk/release/iris-web-rtc_n450_w4220_0.8.6.js"></script>
 
+  <style>
+    /* O plugin web do agora_rtc_engine injeta o vídeo num <div> 100%x100%
+       e IGNORA o renderMode do VideoCanvas (não há object-fit no caminho
+       web). O padrão do SDK JS é object-fit: cover, que ESTICA/CORTA
+       streams com proporção diferente do container (ex: tablet em pé).
+       contain preserva a proporção, com letterbox — sem distorção. */
+    div[id^='agora_rtc_engine/'] video {
+      object-fit: contain !important;
+      background: #000;
+    }
+  </style>
+
   <!--
     You can customize the "flutter_bootstrap.js" script.
     This is useful to provide a custom configuration to the Flutter loader

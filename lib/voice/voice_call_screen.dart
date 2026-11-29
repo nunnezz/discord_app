@@ -230,7 +230,8 @@ class _TransparentCallRoute extends PageRoute<void> {
       child;
 }
 
-class _VoiceCallScreenState extends State<VoiceCallScreen> {
+class _VoiceCallScreenState extends State<VoiceCallScreen>
+    with WidgetsBindingObserver {
   final VoiceCallService _voiceService = VoiceCallService();
   late final RealtimeChannel _presenceChannel;
 
@@ -258,10 +259,51 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
   // banco — Presence é efêmero e limpa sozinho quando alguém sai).
   final Set<int> _remoteUids = {};
 
+  /// Proporção real (largura/altura) de cada stream, por uid, vinda do
+  /// onVideoSizeChanged. Usada para montar um AspectRatio fiel no quadro
+  /// e na tela cheia (ex: transmissão de tablet em retrato ~0.62). Sem
+  /// informação ainda, assume 16/9.
+  static const double _fallbackAspectRatio = 16 / 9;
+  final Map<int, double> _videoAspectByUid = {};
+
+  /// Identidade da view de compartilhamento remoto exibida no QUADRO do
+  /// grid. Ao abrir a tela cheia, este uid é removido do quadro (o Agora
+  /// não pode ter dois AgoraVideoView do mesmo uid renderizando ao mesmo
+  /// tempo na web — o segundo "rouba" o stream e o primeiro escurece).
+  int? _gridScreenShareUid;
+
+  /// uid atualmente exibido em TELA CHEIA (não-null enquanto o dialog
+  /// está aberto) — o quadro do grid mostra placeholder durante esse
+  /// período, garantindo no máximo um AgoraVideoView por uid.
+  int? _fullscreenScreenUid;
+
+  /// Contador para gerar Keys novas a cada reconstrução do AgoraVideoView
+  /// do quadro — força o widget a recriar o controller/canvas do zero em
+  /// vez de reaproveitar o elemento antigo (que ficou "morto" depois da
+  /// tela cheia e renderiza preto).
+  int _gridRebuildCounter = 0;
+
+  /// setState do dialog de tela cheia em aberto — o dialog vive em outra
+  /// ROTA, então o setState da tela principal não o reconstrói. Quando o
+  /// onVideoSizeChanged chega (tablet girou), chamamos isto para o
+  /// AspectRatio do overlay acompanhar a nova proporção.
+  StateSetter? _fullscreenDialogRebuild;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _joinEverything();
+  }
+
+  /// Remetente Android: quando o dispositivo gira, a captura de tela
+  /// muda de proporção; pedimos ao service para atualizar as dimensões
+  /// máximas de codificação respeitando a nova orientação.
+  @override
+  void didChangeMetrics() {
+    final isPortrait = MediaQuery.of(context).size.height >=
+        MediaQuery.of(context).size.width;
+    _voiceService.updateScreenDimensionsForOrientation(isPortrait: isPortrait);
   }
 
   /// Pede um token à Edge Function `agora-token` e devolve o valor real.
@@ -383,8 +425,18 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         screenShareUid: screenUid,
         screenShareToken: screenToken,
         token: token,
-        onUserJoined: (uid) => setState(() => _remoteUids.add(uid)),
+        onUserJoined: (uid) {
+          debugPrint('[call] onUserJoined (UI) uid=$uid');
+          // Eco próprio: o screenUid LOCAL (conexão extra de tela) chega
+          // aqui como se fosse outro participante — ignorar, para não
+          // criar tile/quadro nem ouvir o próprio compartilhamento.
+          if (!kIsWeb && _localScreenAgoraUid != null && uid == _localScreenAgoraUid) {
+            return;
+          }
+          setState(() => _remoteUids.add(uid));
+        },
         onUserLeft: (uid) => setState(() {
+          debugPrint('[call] onUserLeft (UI) uid=$uid');
           _remoteUids.remove(uid);
         }),
         onJoinSuccess: (uid) async {
@@ -405,6 +457,17 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           // às vezes não associa o VideoView ao stream de tela no web.
           setState(() {});
           await _trackPresence();
+        },
+        onVideoSizeChanged: (uid, width, height) {
+          debugPrint('[call] onVideoSizeChanged (UI) uid=$uid '
+              'width=$width height=$height');
+          if (!mounted || width <= 0 || height <= 0) return;
+          setState(() => _videoAspectByUid[uid] = width / height);
+          // Tela cheia em aberto deste uid: atualize o AspectRatio do
+          // overlay também (ele está em outra rota de navegação).
+          if (_fullscreenScreenUid == uid) {
+            _fullscreenDialogRebuild?.call(() {});
+          }
         },
         onErrorOccurred: (description) {
           if (!mounted) return;
@@ -581,14 +644,38 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
   }
 
+  /// AspectRatio real do stream de compartilhamento (por uid), com
+  /// fallback 16/9 enquanto o onVideoSizeChanged não chegar.
+  double _screenShareAspectRatio(int? uid) {
+    final aspect = uid == null ? null : _videoAspectByUid[uid];
+    return aspect ?? _fallbackAspectRatio;
+  }
+
+  /// Envelopa a vista do compartilhamento em Center + AspectRatio (quando
+  /// a proporção é conhecida) dentro de um fundo escuro — sem esticar a
+  /// imagem em nenhum contêiner.
+  Widget _wrapScreenShareView(Widget view, int? uid) {
+    return Container(
+      color: Colors.black,
+      alignment: Alignment.center,
+      child: AspectRatio(
+        aspectRatio: _screenShareAspectRatio(uid),
+        child: view,
+      ),
+    );
+  }
+
   Future<void> _showScreenShareFullscreen(_VoiceParticipant participant) async {
+    final int? fullscreenUid;
     final Widget streamView;
     if (participant.isLocal) {
+      fullscreenUid = null; // preview local não disputa uid no render
       streamView = _voiceService.localVideoView(screenShare: true);
     } else {
       final uid = participant.screenAgoraUid;
       final localUid = _localAgoraUid;
       if (uid == null || localUid == null) return;
+      fullscreenUid = uid;
       streamView = _voiceService.remoteVideoView(
         uid,
         widget.roomId,
@@ -598,14 +685,39 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       );
     }
 
+    // Regra de exclusividade: um único AgoraVideoView por uid. Se este
+    // uid já está no quadro do grid, retire-o (placeholder) ANTES de
+    // abrir a tela cheia.
+    final hadGridUid = fullscreenUid != null && _gridScreenShareUid == fullscreenUid;
+    if (fullscreenUid != null) {
+      debugPrint('[call] abrir tela cheia uid=$fullscreenUid');
+      setState(() {
+        _fullscreenScreenUid = fullscreenUid;
+        _gridScreenShareUid = null;
+        _gridRebuildCounter++; // Key nova para o retorno depois
+      });
+    } else {
+      debugPrint('[call] abrir tela cheia (preview local)');
+    }
+
+    _fullscreenDialogRebuild = null;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => Dialog.fullscreen(
-        backgroundColor: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Center(child: streamView),
+      // StatefulBuilder: o dialog precisa REAVALIAR quando o tamanho do
+      // vídeo mudar (tablet girando). Se o AspectRatio for montado uma
+      // vez fora do builder, a proporção nova nunca chega ao overlay e a
+      // imagem fica esticada até fechar e reabrir. O gatilho real vem de
+      // _fullscreenDialogRebuild, chamado pelo onVideoSizeChanged.
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, dialogSetState) {
+          _fullscreenDialogRebuild = dialogSetState;
+          return Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Reativo: usa o tamanho atual do uid (fallback 16/9).
+              _wrapScreenShareView(streamView, fullscreenUid),
             Positioned(
               top: 0,
               left: 0,
@@ -640,10 +752,31 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                 ),
               ),
             ),
-          ],
-        ),
+            ],
+          ),
+        );
+        },
       ),
     );
+    _fullscreenDialogRebuild = null;
+
+    // Tela cheia fechada: só depois do descarte (post-frame) recriamos o
+    // AgoraVideoView do quadro, com Key nova, para o vídeo voltar de vez —
+    // nunca dois views do mesmo uid ao mesmo tempo.
+    if (!mounted) return;
+    if (fullscreenUid == null) return; // preview local: nada exclusivo
+    debugPrint('[call] fechar tela cheia uid=$fullscreenUid — recriando '
+        'quadro (post-frame)');
+    // Tela cheia fechada (o dialog já foi descartado neste ponto): só
+    // depois do próximo frame recriamos o AgoraVideoView do quadro, com
+    // Key nova — nunca dois views do mesmo uid ao mesmo tempo.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _fullscreenScreenUid = null;
+        if (hadGridUid) _gridScreenShareUid = fullscreenUid;
+      });
+    });
   }
 
   void _showCallError(String message) {
@@ -683,6 +816,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     // Se o host remover o overlay sem passar pelo botão de desconectar,
     // ainda assim liberamos o microfone/câmera e saímos do Presence.
     _voiceService.leaveChannel();
@@ -807,8 +941,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                               Widget? secondaryVideoView;
                               if (participant.isLocal) {
                                 if (participant.screenSharing) {
-                                  videoView = _voiceService.localVideoView(
-                                    screenShare: true,
+                                  videoView = _wrapScreenShareView(
+                                    _voiceService.localVideoView(
+                                      screenShare: true,
+                                    ),
+                                    null, // preview local: sem uid próprio
                                   );
                                   if (participant.cameraOn) {
                                     secondaryVideoView =
@@ -826,12 +963,34 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                 final senderIsNative =
                                     (participant.clientPlatform ?? 'native') !=
                                         'web';
-                                videoView = _voiceService.remoteVideoView(
-                                  participant.screenAgoraUid!,
-                                  widget.roomId,
-                                  localUid: _localAgoraUid!,
-                                  screenShare: senderIsNative,
-                                );
+                                final screenUid = participant.screenAgoraUid!;
+                                // Exclusividade com a tela cheia: enquanto
+                                // a transmissão deste uid está em tela
+                                // cheia, o quadro mostra placeholder (sem
+                                // AgoraVideoView duplicado). Depois do
+                                // retorno, _gridScreenShareUid == screenUid
+                                // indica "recriar com Key nova".
+                                final gridShowsStream =
+                                    _fullscreenScreenUid != screenUid;
+                                videoView = gridShowsStream
+                                    ? KeyedSubtree(
+                                        // Key nova a cada retorno da tela
+                                        // cheia: recria o canvas de vez em
+                                        // vez de reaproveitar o elemento
+                                        // "morto" (vídeo escuro).
+                                        key: ValueKey(
+                                            'grid-screen-$_gridRebuildCounter'),
+                                        child: _wrapScreenShareView(
+                                          _voiceService.remoteVideoView(
+                                            screenUid,
+                                            widget.roomId,
+                                            localUid: _localAgoraUid!,
+                                            screenShare: senderIsNative,
+                                          ),
+                                          screenUid,
+                                        ),
+                                      )
+                                    : const SizedBox.expand();
                                 if (participant.cameraOn &&
                                     participant.agoraUid != null) {
                                   secondaryVideoView =

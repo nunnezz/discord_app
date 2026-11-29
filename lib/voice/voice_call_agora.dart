@@ -41,6 +41,12 @@ import '../config/app_config.dart';
 class VoiceCallService {
   RtcEngineEx? _engine;
   bool _screenCaptureActive = false;
+
+  /// Dimensões reais (largura x altura) de cada stream de vídeo, por uid,
+  /// relatadas pelo callback onVideoSizeChanged. Serve para a UI montar um
+  /// AspectRatio fiel (compartilhamento de tela em retrato, por exemplo,
+  /// não deve ser esticado no quadro).
+  final Map<int, ({int width, int height})> videoSizes = {};
   String? _screenChannelName;
   int? _screenUid;
 
@@ -65,6 +71,7 @@ class VoiceCallService {
     void Function(int uid)? onJoinSuccess,
     void Function(String errorDescription)? onErrorOccurred,
     void Function(bool sharing)? onScreenShareStateChanged,
+    void Function(int uid, int width, int height)? onVideoSizeChanged,
     String? token, // null = modo de teste (App em "Testing mode")
   }) async {
     final appId = AppConfig.agoraAppId;
@@ -92,9 +99,22 @@ class VoiceCallService {
           }
         },
         onUserJoined: (connection, remoteUid, elapsed) {
+          debugPrint('[call] onUserJoined uid=$remoteUid');
+          // Eco próprio: a conexão extra de tela (joinChannelEx) publica
+          // com o screenUid LOCAL e a conexão principal o enxerga como
+          // "outro participante" — sem isso, o tablet ouve a própria
+          // transmissão. Silencia áudio E vídeo desse uid no ato.
+          if (!kIsWeb && remoteUid == _screenUid) {
+            try {
+              _engine?.muteRemoteAudioStream(uid: remoteUid, mute: true);
+              _engine?.muteRemoteVideoStream(uid: remoteUid, mute: true);
+            } catch (_) {}
+            return; // não é participante remoto de verdade
+          }
           onUserJoined(remoteUid);
         },
         onUserOffline: (connection, remoteUid, reason) {
+          debugPrint('[call] onUserOffline uid=$remoteUid motivo=$reason');
           onUserLeft(remoteUid);
         },
         onError: (err, msg) {
@@ -128,10 +148,19 @@ class VoiceCallService {
         onTokenPrivilegeWillExpire: (connection, token) {
           debugPrint('Token do Agora vai expirar — renovando...');
         },
+        onVideoSizeChanged: (connection, sourceType, uid, width, height,
+            rotation) {
+          debugPrint('[call] onVideoSizeChanged uid=$uid '
+              'width=$width height=$height');
+          videoSizes[uid] = (width: width, height: height);
+          onVideoSizeChanged?.call(uid, width, height);
+        },
         onLocalVideoStateChanged: (source, state, reason) async {
           debugPrint(
             'Estado do vídeo local Agora: fonte=$source, estado=$state, motivo=$reason',
           );
+          debugPrint('[VIDEO] onLocalVideoStateChanged source=$source '
+              'state=$state reason=$reason');
           if (source != VideoSourceType.videoSourceScreen &&
               source != VideoSourceType.videoSourceScreenPrimary) {
             return;
@@ -170,6 +199,11 @@ class VoiceCallService {
               publishScreenTrack: true,
               publishSecondaryScreenTrack: true,
               publishScreenCaptureVideo: true,
+              // Na web NÃO publicamos áudio de tela na entrada: o track
+              // de tela do getDisplayMedia pode ficar preto quando o
+              // pedido de áudio acompanha o vídeo (bug do iris-web-rtc).
+              // O publish real acontece via _updateScreenPublishing(true)
+              // depois, com o track já criado.
               publishScreenCaptureAudio: false,
             )
           : const ChannelMediaOptions(
@@ -198,7 +232,9 @@ class VoiceCallService {
           publishScreenTrack: true,
           publishSecondaryScreenTrack: true,
           publishScreenCaptureVideo: true,
-          publishScreenCaptureAudio: false,
+          // Conexão extra de tela (joinChannelEx, nativo): publica o
+          // áudio da tela também — sem tocar em autoSubscribe*.
+          publishScreenCaptureAudio: true,
           clientRoleType: ClientRoleType.clientRoleBroadcaster,
           channelProfile: ChannelProfileType.channelProfileCommunication,
         ),
@@ -270,18 +306,64 @@ class VoiceCallService {
     }
 
     try {
-      if (kIsWeb ||
-          defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS) {
+      if (kIsWeb) {
+        // WEB: captura SÓ vídeo, SEM pedir áudio. Com captureAudio:true,
+        // o createScreenTrack do iris-web-rtc pede vídeo+áudio no mesmo
+        // getDisplayMedia; quando o navegador só entrega o áudio (ou
+        // recusa o conjunto), o VÍDEO fica preto e o SOM continua —
+        // exatamente o sintoma reportado. A recusa NÃO lança exceção,
+        // então try/catch não ajuda: evitar o pedido é o único jeito
+        // confiável. (Áudio de tela no web fica indisponível; no
+        // Android/Windows é capturado normalmente.)
+        //
+        // IMPORTANTE: se uma captura anterior deixou um track de tela
+        // no estado do plugin, o createScreenTrack ESCONDE a criação de
+        // um novo (early-return quando já existe package do mesmo
+        // sourceType). Por isso paramos a captura anterior antes.
+        try {
+          await engine.stopScreenCapture();
+        } catch (_) {}
+        debugPrint('[VIDEO] web: iniciando startScreenCapture (só vídeo, '
+            'sem videoParams — parâmetros de qualidade quebravam a captura '
+            'no caminho web do iris)');
         await engine.startScreenCapture(
-          const ScreenCaptureParameters2(captureAudio: false, captureVideo: true),
+          // Parâmetros MÍNIMOS: qualquer campo de qualidade extra
+          // (videoParams/dimensions/frameRate/bitrate/contentHint) faz a
+          // tradução NATIVE_* do iris-web-rtc gerar um config que o
+          // createScreenVideoTrack recusa — e o vídeo fica preto (a
+          // recusa não lança exceção). Sem eles, o AgoraJS usa os
+          // defaults e a captura funciona.
+          const ScreenCaptureParameters2(
+            captureAudio: false,
+            captureVideo: true,
+          ),
+        );
+      } else if (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS) {
+        // Android/iOS nativo: áudio da tela LIGADO — o sistema captura o
+        // som do dispositivo (Android 10+ via AudioPlaybackCapture).
+        await engine.startScreenCapture(
+          const ScreenCaptureParameters2(
+            captureAudio: true,
+            captureVideo: true,
+            audioParams: ScreenAudioParameters(
+              sampleRate: 16000,
+              channels: 2,
+              captureSignalVolume: 100,
+            ),
+          ),
         );
       } else if (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS) {
         if (source?.sourceId == null) {
           throw StateError('Selecione uma janela ou uma tela para compartilhar.');
         }
+        // Windows (loopback): além do vídeo, captura o áudio da placa de
+        // som (enableLoopbackRecording). Com captureAudio nos parâmetros,
+        // o som da tela vai junto com o vídeo. Se falhar (dispositivo sem
+        // suporte), seguimos só com vídeo — sem derrubar a transmissão.
         const captureParams = ScreenCaptureParameters(
+          captureAudio: true,
           captureMouseCursor: true,
           frameRate: 15,
         );
@@ -303,6 +385,15 @@ class VoiceCallService {
         } else {
           throw UnsupportedError('Esse tipo de compartilhamento não é aceito.');
         }
+        if (!kIsWeb) {
+          try {
+            // Loopback de áudio do sistema (som da tela). No Windows, a
+            // captura de tela do Agora é som da placa de som inteira.
+            await engine.enableLoopbackRecording(enabled: true);
+          } catch (e) {
+            debugPrint('Loopback de áudio da tela indisponível: $e');
+          }
+        }
       } else {
         throw UnsupportedError(
           'Compartilhamento de tela não disponível nesta plataforma.',
@@ -316,6 +407,17 @@ class VoiceCallService {
 
       await _updateScreenPublishing(true);
       _screenCaptureActive = true;
+      // Silencia o eco do próprio screenUid na conexão principal de voz
+      // (a conexão de tela publica com outro uid; a principal o enxerga
+      // como remoto). Reforço logo após o início da publicação.
+      if (!kIsWeb) {
+        try {
+          await engine.muteRemoteAudioStream(uid: uid, mute: true);
+          await engine.muteRemoteVideoStream(uid: uid, mute: true);
+        } catch (e) {
+          debugPrint('Não foi possível silenciar o eco do próprio compartilhamento: $e');
+        }
+      }
       if (kIsWeb) {
         // No web, dá um tempinho pro primeiro frame da captura chegar antes
         // de renderizar o preview local, senão aparece o tile "sem nada".
@@ -338,10 +440,64 @@ class VoiceCallService {
     }
   }
 
+  /// Atualiza os parâmetros de captura de tela no ANDROID quando a
+  /// orientação muda: as dimensões de codificação são um LIMITE máximo
+  /// (largura >= altura em paisagem); em retrato, invertemos para o
+  /// encoder acompanhar a nova proporção da captura.
+  Future<void> updateScreenDimensionsForOrientation({
+    required bool isPortrait,
+    int maxWidth = 1280,
+    int maxHeight = 720,
+  }) async {
+    final engine = _engine;
+    if (engine == null || !_screenCaptureActive) return;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    // Em retrato, troque largura/altura para o encoder seguir a tela.
+    final long = maxWidth >= maxHeight ? maxWidth : maxHeight;
+    final short = maxWidth >= maxHeight ? maxHeight : maxWidth;
+    final width = isPortrait ? short : long;
+    final height = isPortrait ? long : short;
+    try {
+      await engine.updateScreenCapture(
+        ScreenCaptureParameters2(
+          captureAudio: true,
+          captureVideo: true,
+          videoParams: ScreenVideoParameters(
+            dimensions: VideoDimensions(width: width, height: height),
+            frameRate: 15,
+          ),
+        ),
+      );
+      debugPrint('[call] updateScreenCapture ${width}x$height '
+          '(retrato=$isPortrait)');
+    } catch (e) {
+      debugPrint('updateScreenCapture falhou: $e');
+    }
+  }
+
   Future<void> stopScreenShare() async {
     final engine = _engine;
     if (engine == null || !_screenCaptureActive) return;
     await engine.stopScreenCapture();
+    // Transmissão encerrada: libera o mute do screenUid (se algum dia
+    // outro usuário legítimo usar esse uid, o áudio volta a tocar).
+    if (!kIsWeb) {
+      final screenUid = _screenUid;
+      if (screenUid != null) {
+        try {
+          await engine.muteRemoteAudioStream(uid: screenUid, mute: false);
+          await engine.muteRemoteVideoStream(uid: screenUid, mute: false);
+        } catch (_) {}
+      }
+    }
+    // Para o loopback junto com o compartilhamento (desktop).
+    if (!kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS)) {
+      try {
+        await engine.enableLoopbackRecording(enabled: false);
+      } catch (_) {}
+    }
     await _updateScreenPublishing(false);
     _screenCaptureActive = false;
   }
@@ -357,7 +513,8 @@ class VoiceCallService {
       publishScreenTrack: publish,
       publishSecondaryScreenTrack: publish,
       publishScreenCaptureVideo: publish,
-      publishScreenCaptureAudio: false,
+      // Publica o áudio capturado da tela junto com o vídeo.
+      publishScreenCaptureAudio: publish,
       clientRoleType: ClientRoleType.clientRoleBroadcaster,
     );
     if (kIsWeb) {
@@ -372,7 +529,9 @@ class VoiceCallService {
           publishScreenTrack: publish,
           publishSecondaryScreenTrack: publish,
           publishScreenCaptureVideo: publish,
-          publishScreenCaptureAudio: false,
+          // Idem: áudio da tela publicado enquanto a transmissão está
+          // ativa; ao parar (publish=false), volta para false.
+          publishScreenCaptureAudio: publish,
           clientRoleType: ClientRoleType.clientRoleBroadcaster,
         ),
         connection: RtcConnection(channelId: channelName, localUid: uid),
@@ -399,6 +558,7 @@ class VoiceCallService {
     _engine = null;
     _screenUid = null;
     _screenCaptureActive = false;
+    videoSizes.clear();
   }
 
   /// Widget de vídeo local, para colocar no seu grid de participantes.
@@ -417,6 +577,12 @@ class VoiceCallService {
           sourceType: useScreenSource
               ? VideoSourceType.videoSourceScreen
               : VideoSourceType.videoSourceCamera,
+          // Compartilhamento de tela: FIT preserva a proporção real (um
+          // tablet em retrato não deve ser esticado); fundo do quadro fica
+          // com o widget pai (escuro). Câmeras seguem como estavam.
+          renderMode: screenShare
+              ? RenderModeType.renderModeFit
+              : null,
         ),
       ),
     );
@@ -447,6 +613,8 @@ class VoiceCallService {
           sourceType: screenShare
               ? VideoSourceType.videoSourceScreen
               : VideoSourceType.videoSourceCamera,
+          // Idem: compartilhamento em FIT, câmera sem mudança.
+          renderMode: screenShare ? RenderModeType.renderModeFit : null,
         ),
         connection: RtcConnection(channelId: channelName, localUid: localUid),
       ),

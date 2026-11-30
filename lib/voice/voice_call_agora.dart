@@ -50,6 +50,34 @@ class VoiceCallService {
   String? _screenChannelName;
   int? _screenUid;
 
+  /// Diagnóstico VISÍVEL NA TELA (sem logcat): por uid remoto, um texto
+  /// curto com o último estado/tamanho/estatísticas de vídeo relatados
+  /// pelos callbacks do Agora. A UI de chamada mostra isso sobreposto no
+  /// quadro do participante que transmite a tela.
+  final ValueNotifier<Map<int, String>> remoteVideoDebug =
+      ValueNotifier<Map<int, String>>({});
+  final Map<int, String> _debugStateByUid = {};
+  final Map<int, String> _debugSizeByUid = {};
+  final Map<int, String> _debugStatsByUid = {};
+
+  void _updateRemoteVideoDebug(int uid) {
+    final state = _debugStateByUid[uid] ?? '';
+    final size = _debugSizeByUid[uid] ?? '';
+    final stats = _debugStatsByUid[uid] ?? '';
+    final parts = [
+      if (state.isNotEmpty) state,
+      if (size.isNotEmpty) size,
+      if (stats.isNotEmpty) stats,
+    ];
+    final map = Map<int, String>.from(remoteVideoDebug.value);
+    if (parts.isEmpty) {
+      map.remove(uid);
+    } else {
+      map[uid] = parts.join(' | ');
+    }
+    remoteVideoDebug.value = map;
+  }
+
   /// Chame ao entrar no canal de voz. `channelName` pode ser, por
   /// exemplo, o nome do canal de voz do Discord-clone (ex: "Sala Geral").
   /// `uid` pode ser 0 para o Agora gerar um automaticamente.
@@ -148,10 +176,53 @@ class VoiceCallService {
         onTokenPrivilegeWillExpire: (connection, token) {
           debugPrint('Token do Agora vai expirar — renovando...');
         },
+        onRemoteVideoStateChanged: (connection, remoteUid, state, reason,
+            elapsed) {
+          debugPrint('[VIDEO] onRemoteVideoStateChanged '
+              'uid=$remoteUid state=$state reason=$reason');
+          _debugStateByUid[remoteUid] =
+              'estado=$state motivo=$reason';
+          _updateRemoteVideoDebug(remoteUid);
+        },
+        onFirstRemoteVideoFrame: (connection, remoteUid, width, height,
+            elapsed) {
+          debugPrint('[VIDEO] onFirstRemoteVideoFrame uid=$remoteUid '
+              'width=$width height=$height');
+          _debugSizeByUid[remoteUid] = '${width}x$height';
+          _updateRemoteVideoDebug(remoteUid);
+        },
+        onFirstRemoteVideoDecoded: (connection, remoteUid, width, height,
+            elapsed) {
+          debugPrint('[VIDEO] onFirstRemoteVideoDecoded uid=$remoteUid '
+              'width=$width height=$height');
+          _debugSizeByUid[remoteUid] = '${width}x$height';
+          _updateRemoteVideoDebug(remoteUid);
+        },
+        onRemoteVideoStats: (connection, stats) {
+          final uid = stats.uid;
+          if (uid == null) return;
+          final text = '${stats.width}x${stats.height} '
+              'recv=${stats.receivedBitrate}kbps '
+              'dec=${stats.decoderOutputFrameRate}fps '
+              'render=${stats.rendererOutputFrameRate}fps';
+          debugPrint('[VIDEO] onRemoteVideoStats uid=$uid $text');
+          _debugSizeByUid[uid] = '${stats.width}x${stats.height}';
+          _debugStatsByUid[uid] = text;
+          _updateRemoteVideoDebug(uid);
+        },
+        onUserMuteVideo: (connection, remoteUid, muted) {
+          debugPrint('[VIDEO] onUserMuteVideo uid=$remoteUid muted=$muted');
+        },
+        onUserEnableVideo: (connection, remoteUid, enabled) {
+          debugPrint(
+              '[VIDEO] onUserEnableVideo uid=$remoteUid enabled=$enabled');
+        },
         onVideoSizeChanged: (connection, sourceType, uid, width, height,
             rotation) {
-          debugPrint('[call] onVideoSizeChanged uid=$uid '
+          debugPrint('[VIDEO] onVideoSizeChanged uid=$uid '
               'width=$width height=$height');
+          _debugSizeByUid[uid] = '${width}x$height';
+          _updateRemoteVideoDebug(uid);
           videoSizes[uid] = (width: width, height: height);
           onVideoSizeChanged?.call(uid, width, height);
         },
@@ -419,6 +490,38 @@ class VoiceCallService {
         }
       }
       if (kIsWeb) {
+        // WEB: limita a qualidade DEPOIS da captura (startScreenCapture e
+        // o publish já ocorreram), por chamadas separadas — NUNCA via
+        // videoParams/ScreenCaptureParameters com dimensões no
+        // startScreenCapture (isso quebrou a captura web antes). Cada
+        // tentativa tem try/catch próprio; paramos na primeira que não
+        // der erro.
+        // 1) Cenário de captura de tela (prioriza fluidez/legibilidade):
+        try {
+          await engine.setScreenCaptureScenario(
+              ScreenScenarioType.screenScenarioDocument);
+          debugPrint('[VIDEO] web: setScreenCaptureScenario(Document) ok');
+        } catch (e) {
+          debugPrint('[VIDEO] web: setScreenCaptureScenario(Document) '
+              'falhou: $e');
+        }
+        // 2) Configuração do ENCODER (independente do getDisplayMedia):
+        try {
+          await engine.setVideoEncoderConfiguration(
+            const VideoEncoderConfiguration(
+              dimensions: VideoDimensions(width: 1280, height: 720),
+              frameRate: 15,
+              bitrate: 1200,
+              orientationMode: OrientationMode.orientationModeAdaptive,
+              degradationPreference: DegradationPreference.maintainBalanced,
+            ),
+          );
+          debugPrint('[VIDEO] web: setVideoEncoderConfiguration '
+              '(1280x720, 15fps, 1200kbps) ok');
+        } catch (e) {
+          debugPrint('[VIDEO] web: setVideoEncoderConfiguration '
+              'falhou: $e');
+        }
         // No web, dá um tempinho pro primeiro frame da captura chegar antes
         // de renderizar o preview local, senão aparece o tile "sem nada".
         await Future.delayed(const Duration(milliseconds: 800));
@@ -564,6 +667,29 @@ class VoiceCallService {
   /// Widget de vídeo local, para colocar no seu grid de participantes.
   Widget localVideoView({bool screenShare = false}) {
     if (_engine == null) return const SizedBox.shrink();
+    // Na WEB, o preview da tela compartilhada não usa AgoraVideoView: o iris
+    // tentaria criar uma track de câmera (sourceType câmera) e falha com
+    // "NotFoundError: Requested device not found" em máquinas sem câmera.
+    // Mostramos um placeholder informativo no lugar.
+    if (screenShare && kIsWeb) {
+      return Container(
+        color: const Color(0xFF18181C),
+        alignment: Alignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.screen_share,
+                size: 40, color: Colors.white.withOpacity(0.7)),
+            const SizedBox(height: 8),
+            const Text(
+              'Você está transmitindo sua tela',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ],
+        ),
+      );
+    }
     // No web, o stream de compartilhamento de tela É a track de vídeo
     // principal (getDisplayMedia substitui a câmera) — `videoSourceScreen`
     // não existe como fonte local lá, e o preview fica vazio. Por isso o
@@ -577,12 +703,10 @@ class VoiceCallService {
           sourceType: useScreenSource
               ? VideoSourceType.videoSourceScreen
               : VideoSourceType.videoSourceCamera,
-          // Compartilhamento de tela: FIT preserva a proporção real (um
-          // tablet em retrato não deve ser esticado); fundo do quadro fica
-          // com o widget pai (escuro). Câmeras seguem como estavam.
-          renderMode: screenShare
-              ? RenderModeType.renderModeFit
-              : null,
+          // renderMode removido como EXPERIMENTO: o renderModeFit foi
+          // associado à transmissão do PC ficar PRETA na web. A proporção
+          // (anti-esticado) fica por conta do AspectRatio na UI, guiado
+          // pelo onVideoSizeChanged.
         ),
       ),
     );
@@ -610,11 +734,15 @@ class VoiceCallService {
         rtcEngine: _engine!,
         canvas: VideoCanvas(
           uid: uid,
-          sourceType: screenShare
-              ? VideoSourceType.videoSourceScreen
-              : VideoSourceType.videoSourceCamera,
-          // Idem: compartilhamento em FIT, câmera sem mudança.
-          renderMode: screenShare ? RenderModeType.renderModeFit : null,
+          // REMOTO: sem sourceType (especialmente no Android/desktop, onde
+          // passá-lo deixava o quadro da transmissão do PC preto). Vídeo
+          // remoto é identificado apenas por uid + connection. Na Web segue
+          // como antes (transmissão do tablet para o PC funciona).
+          sourceType: kIsWeb
+              ? (screenShare
+                  ? VideoSourceType.videoSourceScreen
+                  : VideoSourceType.videoSourceCamera)
+              : null,
         ),
         connection: RtcConnection(channelId: channelName, localUid: localUid),
       ),

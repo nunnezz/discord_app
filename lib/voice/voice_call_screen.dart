@@ -25,6 +25,12 @@ import 'voice_call_agora.dart';
 const String kVoiceInvitePrefix = 'VOICE_CALL_INVITE::';
 const Duration kVoiceInviteLifetime = Duration(hours: 24);
 
+/// Diagnóstico VISÍVEL NA TELA: mostra sobre o quadro do participante
+/// remoto que transmite a tela o último estado/tamanho/estatísticas de
+/// vídeo relatados pelo Agora (sem precisar de logcat). Desligue com
+/// false quando o problema do quadro preto estiver resolvido.
+const bool kShowVideoDebug = true;
+
 bool isVoiceInviteExpired(DateTime expiresAt, {DateTime? now}) =>
     !expiresAt.isAfter(now ?? DateTime.now());
 
@@ -660,8 +666,50 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       alignment: Alignment.center,
       child: AspectRatio(
         aspectRatio: _screenShareAspectRatio(uid),
-        child: view,
+        child: kShowVideoDebug && uid != null
+            ? _withRemoteVideoDebugOverlay(view, uid)
+            : view,
       ),
+    );
+  }
+
+  /// Sobreposição de diagnóstico no quadro do participante REMOTO que
+  /// transmite a tela: texto do último estado/tamanho/estatísticas de
+  /// vídeo do Agora para esse uid, atualizado via ValueNotifier.
+  Widget _withRemoteVideoDebugOverlay(Widget view, int uid) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        view,
+        Positioned(
+          left: 4,
+          right: 4,
+          bottom: 4,
+          child: ValueListenableBuilder<Map<int, String>>(
+            valueListenable: _voiceService.remoteVideoDebug,
+            builder: (context, debugMap, _) {
+              final text = debugMap[uid];
+              if (text == null || text.isEmpty) return const SizedBox.shrink();
+              return Container(
+                color: Colors.black.withValues(alpha: 0.7),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 6, vertical: 3),
+                child: Text(
+                  'uid=$uid $text',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10,
+                    height: 1.2,
+                    fontFamily: 'monospace',
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

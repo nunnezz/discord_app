@@ -29,7 +29,7 @@ const Duration kVoiceInviteLifetime = Duration(hours: 24);
 /// remoto que transmite a tela o último estado/tamanho/estatísticas de
 /// vídeo relatados pelo Agora (sem precisar de logcat). Desligue com
 /// false quando o problema do quadro preto estiver resolvido.
-const bool kShowVideoDebug = true;
+const bool kShowVideoDebug = false;
 
 bool isVoiceInviteExpired(DateTime expiresAt, {DateTime? now}) =>
     !expiresAt.isAfter(now ?? DateTime.now());

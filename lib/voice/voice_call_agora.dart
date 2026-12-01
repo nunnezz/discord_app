@@ -729,11 +729,21 @@ class VoiceCallService {
     bool screenShare = false,
   }) {
     if (_engine == null) return const SizedBox.shrink();
+    // EXPERIMENTO (quadro preto no Android): o stream remoto chega e é
+    // decodificado (Decoding, render=~14fps), mas a SurfaceView não é
+    // pintada dentro do layout do Flutter. Trocamos para a renderização
+    // por textura do Flutter apenas fora da Web.
     return AgoraVideoView(
       controller: VideoViewController.remote(
         rtcEngine: _engine!,
+        // Textura do Flutter: o quadro é pintado pelo pipeline de widgets,
+        // em vez de uma platform view/SurfaceView sobreposta. Na Web os
+        // dois parâmetros são ignorados (não existem no caminho web).
+        useFlutterTexture: !kIsWeb,
+        useAndroidSurfaceView: false,
         canvas: VideoCanvas(
           uid: uid,
+          renderMode: RenderModeType.renderModeFit,
           // REMOTO: sem sourceType (especialmente no Android/desktop, onde
           // passá-lo deixava o quadro da transmissão do PC preto). Vídeo
           // remoto é identificado apenas por uid + connection. Na Web segue

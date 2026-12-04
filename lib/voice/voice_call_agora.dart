@@ -1,6 +1,7 @@
 import 'package:agora_rtc_engine/agora_rtc_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../config/app_config.dart';
 
@@ -50,34 +51,6 @@ class VoiceCallService {
   String? _screenChannelName;
   int? _screenUid;
 
-  /// Diagnóstico VISÍVEL NA TELA (sem logcat): por uid remoto, um texto
-  /// curto com o último estado/tamanho/estatísticas de vídeo relatados
-  /// pelos callbacks do Agora. A UI de chamada mostra isso sobreposto no
-  /// quadro do participante que transmite a tela.
-  final ValueNotifier<Map<int, String>> remoteVideoDebug =
-      ValueNotifier<Map<int, String>>({});
-  final Map<int, String> _debugStateByUid = {};
-  final Map<int, String> _debugSizeByUid = {};
-  final Map<int, String> _debugStatsByUid = {};
-
-  void _updateRemoteVideoDebug(int uid) {
-    final state = _debugStateByUid[uid] ?? '';
-    final size = _debugSizeByUid[uid] ?? '';
-    final stats = _debugStatsByUid[uid] ?? '';
-    final parts = [
-      if (state.isNotEmpty) state,
-      if (size.isNotEmpty) size,
-      if (stats.isNotEmpty) stats,
-    ];
-    final map = Map<int, String>.from(remoteVideoDebug.value);
-    if (parts.isEmpty) {
-      map.remove(uid);
-    } else {
-      map[uid] = parts.join(' | ');
-    }
-    remoteVideoDebug.value = map;
-  }
-
   /// Chame ao entrar no canal de voz. `channelName` pode ser, por
   /// exemplo, o nome do canal de voz do Discord-clone (ex: "Sala Geral").
   /// `uid` pode ser 0 para o Agora gerar um automaticamente.
@@ -114,6 +87,9 @@ class VoiceCallService {
 
     await _engine!.enableAudio();
     await _engine!.enableVideo();
+    if (!kIsWeb) {
+      await _engine!.enableLocalVideo(false);
+    }
 
     _engine!.registerEventHandler(
       RtcEngineEventHandler(
@@ -152,8 +128,8 @@ class VoiceCallService {
         },
         onConnectionStateChanged: (connection, state, reason) {
           debugPrint('Estado da conexão Agora: $state (motivo: $reason)');
-          final isScreenConnection = connection.localUid != null &&
-              connection.localUid == _screenUid;
+          final isScreenConnection =
+              connection.localUid != null && connection.localUid == _screenUid;
           // -17 (errJoinChannelRejected) enquanto já conectado = join
           // duplicado do canal principal; ignorar em vez de alarmar.
           if (reason.toString().contains('connectionChangedRejected') &&
@@ -168,35 +144,29 @@ class VoiceCallService {
               onErrorOccurred?.call('Compartilhamento de tela indisponível '
                   '(${_screenUid ?? 0}: $reasonName)');
             } else {
-              onErrorOccurred?.call(
-                  'Falha Agora (voz): conexão falhou — $reasonName');
+              onErrorOccurred
+                  ?.call('Falha Agora (voz): conexão falhou — $reasonName');
             }
           }
         },
         onTokenPrivilegeWillExpire: (connection, token) {
           debugPrint('Token do Agora vai expirar — renovando...');
         },
-        onRemoteVideoStateChanged: (connection, remoteUid, state, reason,
-            elapsed) {
+        onRemoteVideoStateChanged:
+            (connection, remoteUid, state, reason, elapsed) {
           debugPrint('[VIDEO] onRemoteVideoStateChanged '
-              'uid=$remoteUid state=$state reason=$reason');
-          _debugStateByUid[remoteUid] =
-              'estado=$state motivo=$reason';
-          _updateRemoteVideoDebug(remoteUid);
+              'connection=${connection.toJson()} uid=$remoteUid '
+              'state=$state reason=$reason');
         },
-        onFirstRemoteVideoFrame: (connection, remoteUid, width, height,
-            elapsed) {
+        onFirstRemoteVideoFrame:
+            (connection, remoteUid, width, height, elapsed) {
           debugPrint('[VIDEO] onFirstRemoteVideoFrame uid=$remoteUid '
               'width=$width height=$height');
-          _debugSizeByUid[remoteUid] = '${width}x$height';
-          _updateRemoteVideoDebug(remoteUid);
         },
-        onFirstRemoteVideoDecoded: (connection, remoteUid, width, height,
-            elapsed) {
+        onFirstRemoteVideoDecoded:
+            (connection, remoteUid, width, height, elapsed) {
           debugPrint('[VIDEO] onFirstRemoteVideoDecoded uid=$remoteUid '
               'width=$width height=$height');
-          _debugSizeByUid[remoteUid] = '${width}x$height';
-          _updateRemoteVideoDebug(remoteUid);
         },
         onRemoteVideoStats: (connection, stats) {
           final uid = stats.uid;
@@ -206,9 +176,6 @@ class VoiceCallService {
               'dec=${stats.decoderOutputFrameRate}fps '
               'render=${stats.rendererOutputFrameRate}fps';
           debugPrint('[VIDEO] onRemoteVideoStats uid=$uid $text');
-          _debugSizeByUid[uid] = '${stats.width}x${stats.height}';
-          _debugStatsByUid[uid] = text;
-          _updateRemoteVideoDebug(uid);
         },
         onUserMuteVideo: (connection, remoteUid, muted) {
           debugPrint('[VIDEO] onUserMuteVideo uid=$remoteUid muted=$muted');
@@ -217,12 +184,10 @@ class VoiceCallService {
           debugPrint(
               '[VIDEO] onUserEnableVideo uid=$remoteUid enabled=$enabled');
         },
-        onVideoSizeChanged: (connection, sourceType, uid, width, height,
-            rotation) {
+        onVideoSizeChanged:
+            (connection, sourceType, uid, width, height, rotation) {
           debugPrint('[VIDEO] onVideoSizeChanged uid=$uid '
               'width=$width height=$height');
-          _debugSizeByUid[uid] = '${width}x$height';
-          _updateRemoteVideoDebug(uid);
           videoSizes[uid] = (width: width, height: height);
           onVideoSizeChanged?.call(uid, width, height);
         },
@@ -232,6 +197,15 @@ class VoiceCallService {
           );
           debugPrint('[VIDEO] onLocalVideoStateChanged source=$source '
               'state=$state reason=$reason');
+          if ((source == VideoSourceType.videoSourceCamera ||
+                  source == VideoSourceType.videoSourceCameraPrimary) &&
+              state == LocalVideoStreamState.localVideoStreamStateFailed) {
+            onErrorOccurred?.call(
+              'A câmera não conseguiu iniciar (motivo: $reason). '
+              'Confira a permissão e se outro app está usando a câmera.',
+            );
+            return;
+          }
           if (source != VideoSourceType.videoSourceScreen &&
               source != VideoSourceType.videoSourceScreenPrimary) {
             return;
@@ -266,6 +240,8 @@ class VoiceCallService {
           ? const ChannelMediaOptions(
               clientRoleType: ClientRoleType.clientRoleBroadcaster,
               channelProfile: ChannelProfileType.channelProfileCommunication,
+              autoSubscribeAudio: true,
+              autoSubscribeVideo: true,
               publishCameraTrack: false,
               publishScreenTrack: true,
               publishSecondaryScreenTrack: true,
@@ -280,6 +256,8 @@ class VoiceCallService {
           : const ChannelMediaOptions(
               clientRoleType: ClientRoleType.clientRoleBroadcaster,
               channelProfile: ChannelProfileType.channelProfileCommunication,
+              autoSubscribeAudio: true,
+              autoSubscribeVideo: true,
               publishCameraTrack: false,
             ),
     );
@@ -321,16 +299,30 @@ class VoiceCallService {
     final engine = _engine;
     if (engine == null) return;
     if (enabled) {
+      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+        final permission = await Permission.camera.request();
+        if (!permission.isGranted) {
+          throw StateError(
+            permission.isPermanentlyDenied
+                ? 'A permissão da câmera foi negada. Libere-a nas configurações do Android.'
+                : 'Permita o acesso à câmera para iniciar o vídeo.',
+          );
+        }
+      }
       await engine.enableLocalVideo(true);
       await engine.startPreview();
       await engine.updateChannelMediaOptions(
-        const ChannelMediaOptions(publishCameraTrack: true),
+        const ChannelMediaOptions(
+          autoSubscribeVideo: true,
+          publishCameraTrack: true,
+        ),
       );
     } else {
       await engine.updateChannelMediaOptions(
         const ChannelMediaOptions(publishCameraTrack: false),
       );
       await engine.stopPreview();
+      await engine.enableLocalVideo(false);
     }
   }
 
@@ -417,6 +409,10 @@ class VoiceCallService {
           const ScreenCaptureParameters2(
             captureAudio: true,
             captureVideo: true,
+            videoParams: ScreenVideoParameters(
+              dimensions: VideoDimensions(width: 1280, height: 720),
+              frameRate: 30,
+            ),
             audioParams: ScreenAudioParameters(
               sampleRate: 16000,
               channels: 2,
@@ -427,7 +423,8 @@ class VoiceCallService {
       } else if (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS) {
         if (source?.sourceId == null) {
-          throw StateError('Selecione uma janela ou uma tela para compartilhar.');
+          throw StateError(
+              'Selecione uma janela ou uma tela para compartilhar.');
         }
         // Windows (loopback): além do vídeo, captura o áudio da placa de
         // som (enableLoopbackRecording). Com captureAudio nos parâmetros,
@@ -436,7 +433,7 @@ class VoiceCallService {
         const captureParams = ScreenCaptureParameters(
           captureAudio: true,
           captureMouseCursor: true,
-          frameRate: 15,
+          frameRate: 30,
         );
         final sourceId = source!.sourceId!;
         if (source.type ==
@@ -486,7 +483,8 @@ class VoiceCallService {
           await engine.muteRemoteAudioStream(uid: uid, mute: true);
           await engine.muteRemoteVideoStream(uid: uid, mute: true);
         } catch (e) {
-          debugPrint('Não foi possível silenciar o eco do próprio compartilhamento: $e');
+          debugPrint(
+              'Não foi possível silenciar o eco do próprio compartilhamento: $e');
         }
       }
       if (kIsWeb) {
@@ -510,14 +508,14 @@ class VoiceCallService {
           await engine.setVideoEncoderConfiguration(
             const VideoEncoderConfiguration(
               dimensions: VideoDimensions(width: 1280, height: 720),
-              frameRate: 15,
-              bitrate: 1200,
+              frameRate: 30,
+              bitrate: 1800,
               orientationMode: OrientationMode.orientationModeAdaptive,
               degradationPreference: DegradationPreference.maintainBalanced,
             ),
           );
           debugPrint('[VIDEO] web: setVideoEncoderConfiguration '
-              '(1280x720, 15fps, 1200kbps) ok');
+              '(1280x720, 30fps, 1800kbps) ok');
         } catch (e) {
           debugPrint('[VIDEO] web: setVideoEncoderConfiguration '
               'falhou: $e');
@@ -567,7 +565,7 @@ class VoiceCallService {
           captureVideo: true,
           videoParams: ScreenVideoParameters(
             dimensions: VideoDimensions(width: width, height: height),
-            frameRate: 15,
+            frameRate: 30,
           ),
         ),
       );
@@ -714,14 +712,10 @@ class VoiceCallService {
 
   /// Widget de vídeo remoto de um participante específico.
   ///
-  /// IMPORTANTE (cross-platform): quem envia pela WEB publica o stream
-  /// de tela como sourceType CAMERA (getDisplayMedia substitui a câmera);
-  /// quem envia pelo ANDROID publica como SCREEN. Como não dá para saber
-  /// a plataforma do remetente pelo uid, usamos `screenShare` para
-  /// explicitar a fonte — a tela de call passa `screenShare: true` quando
-  /// o remetente é Android e `false` quando é web. Para simplificar, no
-  /// Android tentamos SCREEN primeiro (o caso comum do tablet) e a UI
-  /// recua para CAMERA via preview fallback quando o stream não chega.
+  /// Para streams remotos no Web, usa videoSourceRemote para câmeras e
+  /// compartilhamento web (publicado como câmera), e videoSourceScreen
+  /// para compartilhamento nativo. Em plataformas nativas, o uid identifica
+  /// o stream remoto e sourceType fica sem especificação.
   Widget remoteVideoView(
     int uid,
     String channelName, {
@@ -744,14 +738,13 @@ class VoiceCallService {
         canvas: VideoCanvas(
           uid: uid,
           renderMode: RenderModeType.renderModeFit,
-          // REMOTO: sem sourceType (especialmente no Android/desktop, onde
-          // passá-lo deixava o quadro da transmissão do PC preto). Vídeo
-          // remoto é identificado apenas por uid + connection. Na Web segue
-          // como antes (transmissão do tablet para o PC funciona).
+          // Na Web, câmera remota usa videoSourceRemote; tela nativa usa
+          // videoSourceScreen. Em plataformas nativas, o uid identifica a
+          // fonte remota e sourceType deve ficar sem especificação.
           sourceType: kIsWeb
               ? (screenShare
                   ? VideoSourceType.videoSourceScreen
-                  : VideoSourceType.videoSourceCamera)
+                  : VideoSourceType.videoSourceRemote)
               : null,
         ),
         connection: RtcConnection(channelId: channelName, localUid: localUid),

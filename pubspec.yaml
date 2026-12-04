@@ -32,6 +32,7 @@ dependencies:
   video_player: ^2.14.1
 
   material_ui: any
+  permission_handler: ^11.3.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

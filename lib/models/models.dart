@@ -4,6 +4,13 @@
 // `toMap` (escrita) usado nos `.insert()` / `.update()`.
 // =========================================================================
 
+import 'package:characters/characters.dart';
+
+const maxProfileDisplayNameLength = 10;
+
+String limitProfileDisplayName(String value) =>
+    value.characters.take(maxProfileDisplayNameLength).toString();
+
 /// Espelha a tabela `profiles`.
 class Profile {
   final String id; // mesmo id do auth.users
@@ -25,11 +32,13 @@ class Profile {
   });
 
   factory Profile.fromMap(Map<String, dynamic> map) {
+    final displayName = map['display_name'] as String?;
     return Profile(
       id: map['id'] as String,
       username: map['username'] as String,
-      displayName:
-          (map['display_name'] as String?) ?? map['username'] as String,
+      displayName: displayName == null
+          ? map['username'] as String
+          : limitProfileDisplayName(displayName),
       avatarUrl: map['avatar_url'] as String?,
       statusMessage:
           (map['status_message'] as String?) ?? 'O que você tem ouvido?',
@@ -40,7 +49,7 @@ class Profile {
   /// Usado apenas para os campos que o próprio usuário pode editar.
   Map<String, dynamic> toUpdateMap() {
     return {
-      'display_name': displayName,
+      'display_name': limitProfileDisplayName(displayName),
       'avatar_url': avatarUrl,
       'status_message': statusMessage,
       'bio': bio,
@@ -56,7 +65,7 @@ class Profile {
     return Profile(
       id: id,
       username: username,
-      displayName: displayName ?? this.displayName,
+      displayName: limitProfileDisplayName(displayName ?? this.displayName),
       avatarUrl: avatarUrl ?? this.avatarUrl,
       statusMessage: statusMessage ?? this.statusMessage,
       bio: bio ?? this.bio,
@@ -101,7 +110,9 @@ class FriendRequestModel {
 
 String _profileDisplayName(Map<String, dynamic>? profile) {
   final displayName = (profile?['display_name'] as String?)?.trim();
-  if (displayName != null && displayName.isNotEmpty) return displayName;
+  if (displayName != null && displayName.isNotEmpty) {
+    return limitProfileDisplayName(displayName);
+  }
 
   final username = (profile?['username'] as String?)?.trim();
   if (username != null && username.isNotEmpty) return username;

@@ -18,7 +18,7 @@ void main() {
       'profiles': profile,
     });
 
-    expect(message.senderDisplayName, 'Nome atualizado');
+    expect(message.senderDisplayName, 'Nome atual');
     expect(message.senderAvatarUrl, 'https://example.com/avatar.png');
   });
 
@@ -32,7 +32,7 @@ void main() {
       'profiles': profile,
     });
 
-    expect(message.senderDisplayName, 'Nome atualizado');
+    expect(message.senderDisplayName, 'Nome atual');
     expect(message.senderAvatarUrl, 'https://example.com/avatar.png');
   });
 

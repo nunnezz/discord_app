@@ -252,6 +252,8 @@ class _ProfileScreenState extends State<ProfileScreen>
                     const SizedBox(height: 14),
                     Text(
                       profile.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: _C.textHeader,
                         fontSize: 21,
@@ -506,10 +508,12 @@ class _EditProfileSheet extends StatefulWidget {
 }
 
 class _EditProfileSheetState extends State<_EditProfileSheet> {
+  static const int _maxDisplayNameLength = maxProfileDisplayNameLength;
   static const int _maxBioLength = 500;
 
-  late final TextEditingController _nameController =
-      TextEditingController(text: widget.profile.displayName);
+  late final TextEditingController _nameController = TextEditingController(
+    text: limitProfileDisplayName(widget.profile.displayName),
+  );
   late final TextEditingController _bioController =
       TextEditingController(text: widget.profile.bio);
 
@@ -702,6 +706,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
           TextField(
             controller: _nameController,
             style: TextStyle(color: _C.textHeader),
+            maxLength: _maxDisplayNameLength,
             decoration: const InputDecoration(
               hintText: 'Nome exibido para todos',
             ),

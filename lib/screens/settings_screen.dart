@@ -3,7 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import '../services/auth_service.dart';
 import '../models/models.dart';
 import '../services/profile_service.dart';
+import '../services/supabase_client.dart';
 import '../theme/app_theme.dart';
+import 'feedback_admin_screen.dart';
+import 'feedback_screen.dart';
 import 'profile_screen.dart';
 
 // =========================================================================
@@ -72,8 +75,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _showOnlineStatus = true;
   bool _readReceipts = true;
   bool _darkMode = AppTheme.isDark; // reflete o tema atual ao abrir
+  bool _isAdmin = false;
+  late final Stream<Profile> _profileStream;
 
   final String _appVersion = '1.0.0';
+
+  @override
+  void initState() {
+    super.initState();
+    _profileStream = ProfileService.watchMyProfile(widget.userId);
+    _checkFeedbackAdmin();
+  }
+
+  Future<void> _checkFeedbackAdmin() async {
+    try {
+      final result = await supabase.rpc('is_admin');
+      if (mounted && result == true) setState(() => _isAdmin = true);
+    } catch (error) {
+      debugPrint('[settings] Não foi possível verificar acesso admin: $error');
+    }
+  }
 
   Future<void> _confirmLogout() async {
     final confirmed = await showDialog<bool>(
@@ -129,7 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           // ================= PERFIL (atalho) =================
           _SettingsCard(
             child: StreamBuilder<Profile>(
-              stream: ProfileService.watchMyProfile(widget.userId),
+              stream: _profileStream,
               builder: (context, snapshot) {
                 final profile = snapshot.data;
                 final name = profile?.displayName ?? '...';
@@ -169,13 +190,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(name,
+                            Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                     color: SettingsColors.textHeader,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 15)),
                             if (profile != null)
-                              Text('@${profile.username}',
+                              Text(
+                                  '@${profile.username}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       color: SettingsColors.textMuted,
                                       fontSize: 12.5)),
@@ -258,6 +285,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: _readReceipts,
                   onChanged: (v) => setState(() => _readReceipts = v),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // ================= FEEDBACK =================
+          const _SectionLabel('Comunidade'),
+          _SettingsCard(
+            child: Column(
+              children: [
+                _LinkRow(
+                  icon: Icons.lightbulb_outline_rounded,
+                  label: 'Sugestões e feedback',
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                    builder: (_) => const FeedbackScreen(),
+                  )),
+                ),
+                if (_isAdmin) ...[
+                  Divider(height: 1, color: SettingsColors.divider),
+                  _LinkRow(
+                    icon: Icons.admin_panel_settings_outlined,
+                    label: 'Painel de feedback (admin)',
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                      builder: (_) => const FeedbackAdminScreen(),
+                    )),
+                  ),
+                ],
               ],
             ),
           ),

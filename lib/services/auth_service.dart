@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../models/models.dart';
 import 'supabase_client.dart';
 
 // =========================================================================
@@ -61,7 +62,8 @@ class AuthService {
           msg.contains('for security purposes')) {
         return 'Muitas tentativas em pouco tempo. Aguarde alguns segundos e tente novamente.';
       }
-      if (msg.contains('already registered') || msg.contains('already exists')) {
+      if (msg.contains('already registered') ||
+          msg.contains('already exists')) {
         return 'Este e-mail já está cadastrado. Tente entrar em vez de criar conta.';
       }
       if (msg.contains('invalid login credentials')) {
@@ -71,7 +73,8 @@ class AuthService {
         return 'Confirme seu e-mail antes de entrar. Verifique sua caixa de entrada (e o spam).';
       }
       // Link de confirmação/recuperação expirado ou já usado.
-      if (msg.contains('otp') && (msg.contains('expired') || msg.contains('invalid'))) {
+      if (msg.contains('otp') &&
+          (msg.contains('expired') || msg.contains('invalid'))) {
         return 'Este link de confirmação expirou ou já foi usado. '
             'Peça um novo e-mail de confirmação e clique nele assim que chegar.';
       }
@@ -85,7 +88,9 @@ class AuthService {
 
     // Erros genéricos (rede, CORS, decode, etc.) no Flutter Web
     final errorStr = error.toString();
-    if (errorStr.contains('decode') || errorStr.contains('CORS') || errorStr.contains('cross-origin')) {
+    if (errorStr.contains('decode') ||
+        errorStr.contains('CORS') ||
+        errorStr.contains('cross-origin')) {
       return 'Erro de configuração do servidor. Verifique se as variáveis de ambiente (SUPABASE_URL e SUPABASE_ANON_KEY) estão configuradas no deploy.';
     }
     return 'Não foi possível se conectar ao servidor. Verifique sua internet e tente novamente.';
@@ -109,8 +114,14 @@ class AuthService {
   static Future<AuthResult> signUp({
     required String email,
     required String password,
+    required String displayName,
   }) async {
     try {
+      final normalizedDisplayName = limitProfileDisplayName(displayName.trim());
+      if (normalizedDisplayName.isEmpty) {
+        return const AuthResult.error('Informe seu nome de exibição.');
+      }
+
       final derivedUsername = _usernameFromEmail(email);
 
       final response = await supabase.auth.signUp(
@@ -118,7 +129,7 @@ class AuthService {
         password: password,
         data: {
           'username': derivedUsername,
-          'display_name': derivedUsername,
+          'display_name': normalizedDisplayName,
         },
       );
 
@@ -151,7 +162,7 @@ class AuthService {
 
   /// Retorna sucesso/erro com mensagem amigável. O Supabase não
   /// diferencia "conta não existe" de "senha incorreta" por segurança,
-  /// então usamos uma mensagem genérica, igual o próprio Discord faz.
+  /// então usamos uma mensagem genérica para evitar revelar qual dado falhou.
   static Future<AuthResult> signIn({
     required String email,
     required String password,

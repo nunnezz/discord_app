@@ -1,4 +1,4 @@
-# 🚀 Deploy na Netlify — Cord (Discord Clone)
+# 🚀 Deploy na Netlify — Cord
 
 Este guia te ajuda a configurar o deploy do seu app Flutter Web na Netlify com o Supabase corretamente.
 

@@ -1,6 +1,6 @@
 # Cord app
 
-Aplicativo tipo Discord em Flutter com autenticação, perfis, amigos, DMs, servidores, canais e chamadas de voz usando Supabase + Agora.
+Aplicativo Cord em Flutter com autenticação, perfis, amigos, mensagens diretas, servidores, canais e chamadas de voz usando Supabase + Agora.
 
 ## Requisitos
 

@@ -1,4 +1,4 @@
-# ☁️ Backup Automático na Nuvem — Cord (Discord Clone)
+# ☁️ Backup Automático na Nuvem — Cord
 
 Este projeto já vem com:
 
@@ -28,7 +28,7 @@ git --version
 ## 2. Criar repositório privado no GitHub (ou GitLab/Bitbucket)
 
 1. Acesse https://github.com (ou gitlab.com / bitbucket.org)
-2. Crie um repositório **privado** chamado `cord_app` (ou `discord_app`)
+2. Crie um repositório **privado** chamado `cord_app`
 3. **Não inicialize com README, .gitignore nem LICENSE** (o projeto já tem)
 4. Copie a URL do repositório, ex: `https://github.com/seu-usuario/cord_app.git`
 
@@ -42,7 +42,7 @@ No PowerShell, dentro da pasta do projeto:
 cd "C:\Users\nunes\Downloads\projetos\discord_app"
 git init
 git add .
-git commit -m "commit inicial: Cord - clone do Discord com Supabase"
+git commit -m "commit inicial: Cord com Supabase"
 git branch -M main
 git remote add origin https://github.com/seu-usuario/cord_app.git
 git push -u origin main

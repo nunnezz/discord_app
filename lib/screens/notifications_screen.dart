@@ -37,24 +37,29 @@ class NotificationBellIcon extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              const Icon(Icons.notifications_rounded, color: Colors.white, size: 26),
+              const Icon(Icons.notifications_rounded,
+                  color: Colors.white, size: 26),
               if (count > 0)
                 Positioned(
                   right: -6,
                   top: -4,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                     decoration: BoxDecoration(
                       color: _C.red,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: _C.darker, width: 1.5),
                     ),
-                    constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+                    constraints:
+                        const BoxConstraints(minWidth: 18, minHeight: 18),
                     child: Text(
                       count > 99 ? '99+' : '$count',
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                          color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold),
                     ),
                   ),
                 ),
@@ -74,7 +79,7 @@ class NotificationBellIcon extends StatelessWidget {
 // "notificações não lidas" separadamente — ele conta pedidos com
 // status = 'pending'. Então o número só some quando o pedido é
 // Aceito/Recusado (não apenas visualizado). Isso é proposital: é o
-// mesmo comportamento do Discord para pedidos de amizade (uma "tarefa"
+// mesmo comportamento do Cord para pedidos de amizade (uma "tarefa"
 // pendente, não uma notificação que se marca como lida sozinha).
 // Se você preferir o comportamento de "sumir ao abrir a tela", veja o
 // comentário no fim do arquivo com a alternativa usando `last_seen_at`.
@@ -117,7 +122,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         future: _futureRequests,
         builder: (context, snapshot) {
           if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator(color: _C.blurple));
+            return const Center(
+                child: CircularProgressIndicator(color: _C.blurple));
           }
           final requests = snapshot.data!;
           if (requests.isEmpty) {
@@ -183,7 +189,8 @@ class _FriendRequestTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(request.otherUser.displayName,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold)),
                 Text('@${request.otherUser.username} quer ser seu amigo',
                     style: const TextStyle(color: _C.textMuted, fontSize: 12)),
               ],

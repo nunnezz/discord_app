@@ -1,11 +1,11 @@
 {
-    "name": "discord_app",
-    "short_name": "discord_app",
+    "name": "Cord",
+    "short_name": "Cord",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#080B14",
+    "theme_color": "#818CF8",
+    "description": "Seu espaço para conversar e se conectar.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

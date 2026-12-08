@@ -1,5 +1,5 @@
 name: cord_app
-description: Cord — clone do Discord com Supabase em tempo real.
+description: Cord — aplicativo de comunicação em tempo real com Supabase.
 publish_to: 'none'
 version: 1.0.0+1
 

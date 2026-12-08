@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../services/auth_service.dart';
 import '../models/models.dart';
@@ -68,9 +70,11 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends State<SettingsScreen> {
+class _SettingsScreenState extends State<SettingsScreen>
+    with WidgetsBindingObserver {
   // Preferências (em memória; plugue shared_preferences para persistir).
   bool _notificationsOn = true;
+  bool _checkingNotificationPermission = true;
   bool _soundOn = true;
   bool _showOnlineStatus = true;
   bool _readReceipts = true;
@@ -83,8 +87,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _profileStream = ProfileService.watchMyProfile(widget.userId);
     _checkFeedbackAdmin();
+    _refreshNotificationPermission();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshNotificationPermission();
+    }
+  }
+
+  bool get _supportsNotificationPermission =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
+
+  Future<void> _refreshNotificationPermission() async {
+    if (!_supportsNotificationPermission) {
+      if (mounted) setState(() => _checkingNotificationPermission = false);
+      return;
+    }
+
+    try {
+      final status = await Permission.notification.status;
+      if (mounted) {
+        setState(() {
+          _notificationsOn = status.isGranted;
+          _checkingNotificationPermission = false;
+        });
+      }
+    } catch (error) {
+      debugPrint('[settings] Não foi possível consultar notificações: $error');
+      if (mounted) setState(() => _checkingNotificationPermission = false);
+    }
+  }
+
+  Future<void> _changeNotificationPermission(bool enabled) async {
+    if (!_supportsNotificationPermission) {
+      setState(() => _notificationsOn = enabled);
+      return;
+    }
+
+    if (!enabled) {
+      try {
+        final opened = await openAppSettings();
+        if (!opened && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Não foi possível abrir as configurações do app.'),
+            ),
+          );
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Erro ao abrir configurações: $error')),
+          );
+        }
+      }
+      return;
+    }
+
+    setState(() => _checkingNotificationPermission = true);
+    try {
+      final status = await Permission.notification.request();
+      if (!mounted) return;
+      setState(() {
+        _notificationsOn = status.isGranted;
+        _checkingNotificationPermission = false;
+      });
+      if (!status.isGranted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'O Android bloqueou as notificações. Ative “Todas as notificações do app Cord” nas configurações.',
+            ),
+          ),
+        );
+        final opened = await openAppSettings();
+        if (!opened && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Não foi possível abrir as configurações do app.'),
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _checkingNotificationPermission = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Não foi possível ativar notificações: $error')),
+        );
+      }
+    }
   }
 
   Future<void> _checkFeedbackAdmin() async {
@@ -198,14 +304,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     color: SettingsColors.textHeader,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 15)),
-                            if (profile != null)
-                              Text(
-                                  '@${profile.username}',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                      color: SettingsColors.textMuted,
-                                      fontSize: 12.5)),
                           ],
                         ),
                       ),
@@ -226,10 +324,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _SwitchRow(
                   icon: Icons.notifications_rounded,
-                  label: 'Notificações push',
-                  subtitle: 'Receba avisos de novas mensagens',
+                  label: 'Notificações do sistema',
+                  subtitle: 'Permita que o Android exiba avisos do Cord',
                   value: _notificationsOn,
-                  onChanged: (v) => setState(() => _notificationsOn = v),
+                  enabled: !_checkingNotificationPermission,
+                  onChanged: _changeNotificationPermission,
                 ),
                 Divider(height: 1, color: SettingsColors.divider),
                 _SwitchRow(
@@ -434,6 +533,7 @@ class _SwitchRow extends StatelessWidget {
   final String label;
   final String subtitle;
   final bool value;
+  final bool enabled;
   final ValueChanged<bool> onChanged;
 
   const _SwitchRow({
@@ -442,6 +542,7 @@ class _SwitchRow extends StatelessWidget {
     required this.subtitle,
     required this.value,
     required this.onChanged,
+    this.enabled = true,
   });
 
   @override
@@ -477,7 +578,7 @@ class _SwitchRow extends StatelessWidget {
           ),
           Switch(
             value: value,
-            onChanged: onChanged,
+            onChanged: enabled ? onChanged : null,
             activeColor: Colors.white,
             activeTrackColor: SettingsColors.accent,
             inactiveThumbColor: SettingsColors.textMuted,

@@ -2,6 +2,7 @@
     <!-- Permissões para o app funcionar: internet (Supabase/SQLite),
          microfone e câmera (chamadas Agora), armazenamento (avatar/mídia). -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

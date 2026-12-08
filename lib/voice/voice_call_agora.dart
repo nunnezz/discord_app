@@ -14,7 +14,7 @@ import '../config/app_config.dart';
 // diretamente aos outros (topologia mesh). Com 2 pessoas funciona bem;
 // com 5+ cada dispositivo precisa enviar seu próprio áudio/vídeo N-1
 // vezes, o que sobrecarrega upload e CPU rapidinho. Para "várias pessoas
-// no mesmo canal de voz" como o Discord faz de verdade, você precisa de
+// no mesmo canal de voz" como em um serviço com SFU, você precisa de
 // um SFU (Selective Forwarding Unit) — um servidor que recebe uma cópia
 // de cada participante e redistribui. Montar e escalar isso do zero é um
 // projeto em si; por isso a recomendação é usar um serviço gerenciado.
@@ -52,7 +52,7 @@ class VoiceCallService {
   int? _screenUid;
 
   /// Chame ao entrar no canal de voz. `channelName` pode ser, por
-  /// exemplo, o nome do canal de voz do Discord-clone (ex: "Sala Geral").
+  /// exemplo, o nome do canal de voz do Cord (ex: "Sala Geral").
   /// `uid` pode ser 0 para o Agora gerar um automaticamente.
   ///
   /// IMPORTANTE: o Future desta função resolve quando o COMANDO de

@@ -17,6 +17,7 @@ import '../services/friend_service.dart';
 import '../services/profile_service.dart';
 import '../services/realtime_lifecycle_service.dart';
 import '../services/server_service.dart';
+import '../services/supabase_client.dart';
 import '../theme/app_theme.dart';
 import '../voice/voice_call_screen.dart';
 import 'profile_screen.dart';
@@ -192,7 +193,7 @@ const List<CategoryDef> _builtInCategories = [
 
 /// Id fixo do servidor "Cord" embutido no app (não tem linha na tabela
 /// `servers` — é só uma constante usada como `server_id` nas mensagens).
-const String kBuiltInServerId = 'default';
+const String kBuiltInServerId = ChatService.builtInServerId;
 
 /// Converte os canais vindos do banco (`ServerChannelModel`, tabela
 /// `channels`) para o mesmo formato `CategoryDef`/`ChannelDef` usado
@@ -215,7 +216,7 @@ List<CategoryDef> _categoriesFromServerChannels(
   ];
 }
 
-/// Qual "área" da barra lateral está ativa — igual ao Discord: ou você
+/// Qual "área" da barra lateral está ativa: ou você
 /// está em "Amigos" (Home) ou dentro de um servidor. As duas são
 /// mutuamente exclusivas e nunca aparecem misturadas na mesma coluna.
 enum _NavArea { friends, server }
@@ -284,12 +285,18 @@ class _CordHomePageState extends State<CordHomePage> {
 
   final TextEditingController _dmMessageController = TextEditingController();
   final ScrollController _dmScrollController = ScrollController();
+  late final Future<bool> _adminAccessFuture;
+  bool _isAppAdmin = false;
 
   static const double _mobileBreakpoint = 700;
 
   @override
   void initState() {
     super.initState();
+    _adminAccessFuture = _loadAdminAccess();
+    _adminAccessFuture.then((isAdmin) {
+      if (mounted) setState(() => _isAppAdmin = isAdmin);
+    });
     _loadMyServers();
   }
 
@@ -307,6 +314,31 @@ class _CordHomePageState extends State<CordHomePage> {
       if (server.id == selectedServerId) return server;
     }
     return null;
+  }
+
+  Future<bool> _loadAdminAccess() async {
+    try {
+      return await supabase.rpc('is_admin') == true;
+    } catch (error) {
+      debugPrint('[chat] Não foi possível verificar acesso admin: $error');
+      return false;
+    }
+  }
+
+  bool _canSendToChannel(String channelName, String serverId) =>
+      ChatService.canSendToChannel(
+        channel: channelName,
+        serverId: serverId,
+        isAdmin: _isAppAdmin,
+      );
+
+  void _showAnnouncementsAdminOnlyNotice() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Somente administradores podem enviar neste canal.'),
+      ),
+    );
   }
 
   Future<void> _loadMyServers() async {
@@ -385,7 +417,8 @@ class _CordHomePageState extends State<CordHomePage> {
     try {
       final channels = await ServerService.fetchChannels(serverId);
       if (!mounted) return;
-      setState(() => currentCategories = _categoriesFromServerChannels(channels));
+      setState(
+          () => currentCategories = _categoriesFromServerChannels(channels));
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -567,6 +600,10 @@ class _CordHomePageState extends State<CordHomePage> {
   Future<void> _sendMessage(String channelName) async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
+    if (!_canSendToChannel(channelName, selectedServerId)) {
+      _showAnnouncementsAdminOnlyNotice();
+      return;
+    }
     _messageController.clear();
 
     try {
@@ -613,6 +650,10 @@ class _CordHomePageState extends State<CordHomePage> {
     required String serverId,
     required XFile file,
   }) async {
+    if (!_canSendToChannel(channelName, serverId)) {
+      _showAnnouncementsAdminOnlyNotice();
+      return;
+    }
     final attachment = await ChatMediaService.upload(
       userId: widget.userId,
       file: file,
@@ -690,34 +731,32 @@ class _CordHomePageState extends State<CordHomePage> {
   }) {
     final myUserId = widget.userId;
     Profile? profile;
-    ProfileService.fetchProfile(myUserId)
-        .then((p) {
-          profile = p;
-          if (!mounted) return;
-          setState(() {
-            _activeCall = VoiceCallScreen(
-              channelName: channelName,
-              roomId: roomId,
-              myUserId: myUserId,
-              myDisplayName: profile?.displayName ?? fallbackName ?? 'Você',
-              myAvatarUrl: profile?.avatarUrl ?? avatarUrl,
-              onExit: () => setState(() => _activeCall = null),
-            );
-          });
-        })
-        .catchError((_) {
-          if (!mounted) return;
-          setState(() {
-            _activeCall = VoiceCallScreen(
-              channelName: channelName,
-              roomId: roomId,
-              myUserId: myUserId,
-              myDisplayName: fallbackName ?? 'Você',
-              myAvatarUrl: avatarUrl,
-              onExit: () => setState(() => _activeCall = null),
-            );
-          });
-        });
+    ProfileService.fetchProfile(myUserId).then((p) {
+      profile = p;
+      if (!mounted) return;
+      setState(() {
+        _activeCall = VoiceCallScreen(
+          channelName: channelName,
+          roomId: roomId,
+          myUserId: myUserId,
+          myDisplayName: profile?.displayName ?? fallbackName ?? 'Você',
+          myAvatarUrl: profile?.avatarUrl ?? avatarUrl,
+          onExit: () => setState(() => _activeCall = null),
+        );
+      });
+    }).catchError((_) {
+      if (!mounted) return;
+      setState(() {
+        _activeCall = VoiceCallScreen(
+          channelName: channelName,
+          roomId: roomId,
+          myUserId: myUserId,
+          myDisplayName: fallbackName ?? 'Você',
+          myAvatarUrl: avatarUrl,
+          onExit: () => setState(() => _activeCall = null),
+        );
+      });
+    });
   }
 
   // =========================================================================
@@ -751,8 +790,8 @@ class _CordHomePageState extends State<CordHomePage> {
       await _loadChannels();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Erro ao criar canal: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Erro ao criar canal: $e')));
       }
     }
   }
@@ -785,8 +824,7 @@ class _CordHomePageState extends State<CordHomePage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: _C.darker,
-        title: Text('Excluir canal',
-            style: TextStyle(color: _C.textHeader)),
+        title: Text('Excluir canal', style: TextStyle(color: _C.textHeader)),
         content: Text(
           'Excluir "${channel.label}"? As mensagens dele ficam no histórico, mas o canal some para todo mundo.',
           style: TextStyle(color: _C.textMuted),
@@ -798,8 +836,7 @@ class _CordHomePageState extends State<CordHomePage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Excluir',
-                style: TextStyle(color: _C.red)),
+            child: const Text('Excluir', style: TextStyle(color: _C.red)),
           ),
         ],
       ),
@@ -810,8 +847,8 @@ class _CordHomePageState extends State<CordHomePage> {
       await _loadChannels();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Erro ao excluir canal: $e')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Erro ao excluir canal: $e')));
       }
     }
   }
@@ -844,8 +881,7 @@ class _CordHomePageState extends State<CordHomePage> {
               borderSide: BorderSide.none,
             ),
           ),
-          onSubmitted: (value) =>
-              Navigator.pop(dialogContext, value.trim()),
+          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
         ),
         actions: [
           TextButton(
@@ -864,7 +900,7 @@ class _CordHomePageState extends State<CordHomePage> {
 
   /// Abre a conversa com um amigo (busca ou cria) e já muda o foco para
   /// a área de Amigos, exibindo o chat dessa conversa como conteúdo
-  /// principal — igual ao Discord quando você clica no ícone de
+  /// principal quando você clica no ícone de
   /// mensagem ao lado de um amigo.
   Future<void> _openConversationWith(Profile friend) async {
     try {
@@ -925,8 +961,7 @@ class _CordHomePageState extends State<CordHomePage> {
     Widget mainContent;
     if (navArea == _NavArea.server) {
       mainContent = loadingChannels
-          ? Center(
-              child: CircularProgressIndicator(color: _C.blurple))
+          ? Center(child: CircularProgressIndicator(color: _C.blurple))
           : _ChatArea(
               channelName: selectedChannel,
               displayName: _selectedChannelLabel,
@@ -938,11 +973,13 @@ class _CordHomePageState extends State<CordHomePage> {
                 serverId: selectedServerId,
                 file: file,
               ),
-              onToggleMembers: () => setState(
-                  () => showMembersPanel = !showMembersPanel),
+              onToggleMembers: () =>
+                  setState(() => showMembersPanel = !showMembersPanel),
               membersPanelOpen: showMembersPanel,
               myUserId: widget.userId,
               serverId: selectedServerId,
+              canSendMessages:
+                  _canSendToChannel(selectedChannel, selectedServerId),
             );
     } else if (activeDmConversation != null) {
       mainContent = _DmChatArea(
@@ -996,26 +1033,21 @@ class _CordHomePageState extends State<CordHomePage> {
                     serverName: currentServerName,
                     serverIsPublic: _activeServer?.isPublic,
                     canManageServer: _activeServer?.ownerId == widget.userId,
-                    onCreateInvite: _activeServer == null
-                        ? null
-                        : _createServerInvite,
-                    onToggleVisibility:
-                        _activeServer?.ownerId == widget.userId
-                            ? _toggleServerVisibility
-                            : null,
+                    onCreateInvite:
+                        _activeServer == null ? null : _createServerInvite,
+                    onToggleVisibility: _activeServer?.ownerId == widget.userId
+                        ? _toggleServerVisibility
+                        : null,
                     categories: currentCategories,
                     selectedChannel: selectedChannel,
                     onChannelTap: _selectChannel,
                     userId: widget.userId,
                     width: sidebarWidth,
                     showHeader: true,
-                    onCreateChannel: _canManageChannels
-                        ? _createChannelInCategory
-                        : null,
-                    onEditChannel:
-                        _canManageChannels ? _renameChannel : null,
-                    onDeleteChannel:
-                        _canManageChannels ? _deleteChannel : null,
+                    onCreateChannel:
+                        _canManageChannels ? _createChannelInCategory : null,
+                    onEditChannel: _canManageChannels ? _renameChannel : null,
+                    onDeleteChannel: _canManageChannels ? _deleteChannel : null,
                   )
                 else
                   _FriendsSidebar(
@@ -1084,7 +1116,8 @@ class _CordHomePageState extends State<CordHomePage> {
         elevation: 0,
         title: Text(currentServerName,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: _C.textHeader, fontWeight: FontWeight.bold)),
+            style:
+                TextStyle(color: _C.textHeader, fontWeight: FontWeight.bold)),
         actions: [
           if (_activeServer != null)
             _ServerActionsMenu(
@@ -1111,7 +1144,8 @@ class _CordHomePageState extends State<CordHomePage> {
               userId: widget.userId,
               width: double.infinity,
               showHeader: false,
-              onCreateChannel: _canManageChannels ? _createChannelInCategory : null,
+              onCreateChannel:
+                  _canManageChannels ? _createChannelInCategory : null,
               onEditChannel: _canManageChannels ? _renameChannel : null,
               onDeleteChannel: _canManageChannels ? _deleteChannel : null,
               onChannelTap: (channel) {
@@ -1135,6 +1169,11 @@ class _CordHomePageState extends State<CordHomePage> {
                       ),
                       myUserId: widget.userId,
                       serverId: selectedServerId,
+                      requiresAdminToSend:
+                          selectedServerId == kBuiltInServerId &&
+                              channel.name ==
+                                  ChatService.globalAnnouncementsChannel,
+                      adminAccessFuture: _adminAccessFuture,
                     ),
                   ),
                 );
@@ -1147,7 +1186,7 @@ class _CordHomePageState extends State<CordHomePage> {
 // =========================================================================
 // NAVBAR SUPERIOR — logo + tabs + perfil (glassmorphism)
 // =========================================================================
-// Substitui o rail vertical do layout antigo do Discord: navegação no
+// Substitui o rail vertical do layout antigo: navegação no
 // topo, em linha, com fundo translúcido desfocado e sombra difusa.
 class _TopNavBar extends StatelessWidget {
   final String currentServerName;
@@ -1195,8 +1234,8 @@ class _TopNavBar extends StatelessWidget {
                 GestureDetector(
                   onTap: onHomeTap,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
                       gradient: const LinearGradient(
                         colors: [Color(0xFF6366F1), Color(0xFF8B5CF6)],
@@ -1217,8 +1256,8 @@ class _TopNavBar extends StatelessWidget {
                 _NavTab(
                   icon: Icons.home_rounded,
                   label: 'Início',
-                  isActive: isFriendsActive &&
-                      selectedServerId == kBuiltInServerId,
+                  isActive:
+                      isFriendsActive && selectedServerId == kBuiltInServerId,
                   onTap: onHomeTap,
                 ),
                 const SizedBox(width: 6),
@@ -1236,8 +1275,7 @@ class _TopNavBar extends StatelessWidget {
                   isActive: false,
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) =>
-                          SettingsScreen(userId: userId),
+                      builder: (_) => SettingsScreen(userId: userId),
                     ),
                   ),
                 ),
@@ -1257,8 +1295,7 @@ class _TopNavBar extends StatelessWidget {
                       borderRadius: BorderRadius.circular(16)),
                   itemBuilder: (_) => [
                     const PopupMenuItem(
-                        value: kBuiltInServerId,
-                        child: Text('Cord (global)')),
+                        value: kBuiltInServerId, child: Text('Cord (global)')),
                     for (final s in servers)
                       PopupMenuItem(value: s.id, child: Text(s.name)),
                     const PopupMenuDivider(),
@@ -1278,8 +1315,8 @@ class _TopNavBar extends StatelessWidget {
                     ),
                   ],
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
                       color: !isFriendsActive
                           ? _C.activeChannel
@@ -1290,9 +1327,8 @@ class _TopNavBar extends StatelessWidget {
                       children: [
                         Icon(Icons.dns_rounded,
                             size: 18,
-                            color: !isFriendsActive
-                                ? _C.blurple
-                                : _C.textMuted),
+                            color:
+                                !isFriendsActive ? _C.blurple : _C.textMuted),
                         const SizedBox(width: 6),
                         Text(currentServerName,
                             style: TextStyle(
@@ -1312,8 +1348,8 @@ class _TopNavBar extends StatelessWidget {
                 GestureDetector(
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => ProfileScreen(
-                          userId: userId, isOwnProfile: true),
+                      builder: (_) =>
+                          ProfileScreen(userId: userId, isOwnProfile: true),
                     ),
                   ),
                   child: _UserFooter(userId: userId),
@@ -1352,15 +1388,12 @@ class _NavTab extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(icon,
-                size: 19,
-                color: isActive ? _C.blurple : _C.textMuted),
+            Icon(icon, size: 19, color: isActive ? _C.blurple : _C.textMuted),
             const SizedBox(width: 6),
             Text(label,
                 style: TextStyle(
                     color: isActive ? _C.textHeader : _C.textNormal,
-                    fontWeight:
-                        isActive ? FontWeight.w700 : FontWeight.w500)),
+                    fontWeight: isActive ? FontWeight.w700 : FontWeight.w500)),
           ],
         ),
       ),
@@ -1434,7 +1467,7 @@ class _ServerRail extends StatelessWidget {
             ),
           ),
           // Botão de adicionar servidor — mesmo estilo do "+" verde do
-          // Discord de verdade.
+          // aplicativo.
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: Tooltip(
@@ -1449,8 +1482,7 @@ class _ServerRail extends StatelessWidget {
                     borderRadius: BorderRadius.circular(24),
                   ),
                   alignment: Alignment.center,
-                  child:
-                      Icon(Icons.add_rounded, color: _C.green, size: 26),
+                  child: Icon(Icons.add_rounded, color: _C.green, size: 26),
                 ),
               ),
             ),
@@ -1861,7 +1893,8 @@ class _ChannelSidebar extends StatelessWidget {
                     child: Text(
                       serverName,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _C.textHeader,
+                      style: TextStyle(
+                        color: _C.textHeader,
                         fontWeight: FontWeight.bold,
                         fontSize: 15,
                       ),
@@ -1934,19 +1967,20 @@ class _CategorySection extends StatelessWidget {
               Expanded(
                 child: Text(
                   category.title,
-                  style: TextStyle(color: _C.textMuted,
+                  style: TextStyle(
+                      color: _C.textMuted,
                       fontSize: 12,
                       fontWeight: FontWeight.w700),
                 ),
               ),
               if (onCreateChannel != null)
                 GestureDetector(
-                  onTap: () =>
-                      onCreateChannel!(isVoiceCategory ? ChannelType.voice : ChannelType.text),
+                  onTap: () => onCreateChannel!(
+                      isVoiceCategory ? ChannelType.voice : ChannelType.text),
                   child: Padding(
                     padding: const EdgeInsets.all(2),
-                    child: Icon(Icons.add_rounded,
-                        color: _C.textMuted, size: 18),
+                    child:
+                        Icon(Icons.add_rounded, color: _C.textMuted, size: 18),
                   ),
                 ),
             ],
@@ -2065,12 +2099,10 @@ class _ChannelTileState extends State<_ChannelTile> {
                           value: 'delete',
                           height: 36,
                           child: Row(children: [
-                            Icon(Icons.delete_rounded,
-                                size: 16, color: _C.red),
+                            Icon(Icons.delete_rounded, size: 16, color: _C.red),
                             SizedBox(width: 8),
                             Text('Excluir',
-                                style: TextStyle(
-                                    fontSize: 14, color: _C.red)),
+                                style: TextStyle(fontSize: 14, color: _C.red)),
                           ]),
                         ),
                       ],
@@ -2188,7 +2220,8 @@ class _UserFooter extends StatelessWidget {
                   Expanded(
                     child: Text(displayName,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: _C.textHeader,
+                        style: TextStyle(
+                            color: _C.textHeader,
                             fontSize: 13,
                             fontWeight: FontWeight.w600)),
                   ),
@@ -2205,7 +2238,7 @@ class _UserFooter extends StatelessWidget {
 // =========================================================================
 // SEGUNDA COLUNA NO MODO "AMIGOS": item fixo "Amigos" + lista de DMs
 // =========================================================================
-// Espelha o comportamento real do Discord: "Amigos" fica fixo no topo
+// "Amigos" fica fixo no topo
 // (sempre visível, nunca misturado com canais de servidor), e embaixo
 // fica a lista de conversas privadas abertas, mais recentes primeiro.
 class _FriendsSidebar extends StatefulWidget {
@@ -2310,7 +2343,8 @@ class _FriendsSidebarState extends State<_FriendsSidebar> {
                           padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
                           child: Text(
                             'PEDIDOS DE AMIZADE (${requests.length})',
-                            style: TextStyle(color: _C.textMuted,
+                            style: TextStyle(
+                                color: _C.textMuted,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700),
                           ),
@@ -2573,11 +2607,11 @@ class _FriendsMainPanelState extends State<_FriendsMainPanel> {
           Container(
             height: 48,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _C.divider))),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: _C.divider))),
             child: Row(
               children: [
-                Icon(Icons.people_alt_rounded,
-                    color: _C.textMuted, size: 20),
+                Icon(Icons.people_alt_rounded, color: _C.textMuted, size: 20),
                 const SizedBox(width: 8),
                 Text('Amigos',
                     style: TextStyle(
@@ -2692,7 +2726,8 @@ class _DmChatArea extends StatelessWidget {
           Container(
             height: 48,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: _C.divider))),
+            decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: _C.divider))),
             child: Row(
               children: [
                 CircleAvatar(
@@ -2710,7 +2745,8 @@ class _DmChatArea extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(conversation.otherUser.displayName,
-                    style: TextStyle(color: _C.textHeader,
+                    style: TextStyle(
+                        color: _C.textHeader,
                         fontWeight: FontWeight.bold,
                         fontSize: 16)),
               ],
@@ -2790,11 +2826,20 @@ class _DmMessagesListState extends State<_DmMessagesList> {
   /// kVoiceInvitePrefix em voice_call_screen.dart), mostra um cartão
   /// clicável em vez do texto cru.
   Widget _buildMessageContent(
-      BuildContext context, DirectMessageModel message) {
+    BuildContext context,
+    DirectMessageModel message, {
+    required bool isMine,
+  }) {
     final invite = parseVoiceInviteMessage(message.content);
     if (invite == null) {
-      return Text(message.content,
-          style: TextStyle(color: _C.textNormal, fontSize: 15, height: 1.35));
+      return Text(
+        message.content,
+        style: TextStyle(
+          color: isMine ? Colors.white : _C.textNormal,
+          fontSize: 15,
+          height: 1.35,
+        ),
+      );
     }
 
     return _VoiceInviteCard(
@@ -2840,12 +2885,11 @@ class _DmMessagesListState extends State<_DmMessagesList> {
         if (hasText)
           Padding(
             padding: EdgeInsets.only(top: hasMedia ? 2 : 0),
-            child: isMine
-                // Texto branco sobre o indigo da bolha enviada.
-                ? Text(message.content,
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 15, height: 1.35))
-                : _buildMessageContent(context, message),
+            child: _buildMessageContent(
+              context,
+              message,
+              isMine: isMine,
+            ),
           ),
       ],
     );
@@ -2857,8 +2901,7 @@ class _DmMessagesListState extends State<_DmMessagesList> {
       stream: _stream,
       builder: (context, snapshot) {
         if (!snapshot.hasData) {
-          return Center(
-              child: CircularProgressIndicator(color: _C.blurple));
+          return Center(child: CircularProgressIndicator(color: _C.blurple));
         }
         final messages = snapshot.data!;
 
@@ -2912,15 +2955,16 @@ class _DmMessagesListState extends State<_DmMessagesList> {
                             child: Row(
                               children: [
                                 Text(message.senderDisplayName,
-                                    style: TextStyle(color: _C.blurple,
+                                    style: TextStyle(
+                                        color: _C.blurple,
                                         fontWeight: FontWeight.w700,
                                         fontSize: 12.5)),
                                 const SizedBox(width: 6),
                                 Text(
                                     DateFormat('HH:mm')
                                         .format(message.createdAt),
-                                    style: TextStyle(color: _C.textMuted,
-                                        fontSize: 10.5)),
+                                    style: TextStyle(
+                                        color: _C.textMuted, fontSize: 10.5)),
                               ],
                             ),
                           ),
@@ -2934,8 +2978,7 @@ class _DmMessagesListState extends State<_DmMessagesList> {
                                 horizontal: 14, vertical: 10),
                             constraints: BoxConstraints(
                                 maxWidth:
-                                    MediaQuery.of(context).size.width *
-                                        0.7),
+                                    MediaQuery.of(context).size.width * 0.7),
                             decoration: BoxDecoration(
                               gradient: isMine
                                   ? const LinearGradient(colors: [
@@ -2947,15 +2990,14 @@ class _DmMessagesListState extends State<_DmMessagesList> {
                               borderRadius: BorderRadius.only(
                                 topLeft: const Radius.circular(18),
                                 topRight: const Radius.circular(18),
-                                bottomLeft:
-                                    Radius.circular(isMine ? 18 : 4),
-                                bottomRight:
-                                    Radius.circular(isMine ? 4 : 18),
+                                bottomLeft: Radius.circular(isMine ? 18 : 4),
+                                bottomRight: Radius.circular(isMine ? 4 : 18),
                               ),
                               border: isMine
                                   ? null
-                                  : Border.all(color:
-                                      Colors.white.withValues(alpha: 0.6)),
+                                  : Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.6)),
                               boxShadow: _C.softShadow,
                             ),
                             child: _buildMessageBody(context, message),
@@ -2964,10 +3006,9 @@ class _DmMessagesListState extends State<_DmMessagesList> {
                           Padding(
                             padding: const EdgeInsets.only(top: 3, right: 4),
                             child: Text(
-                                DateFormat('HH:mm')
-                                    .format(message.createdAt),
-                                style: TextStyle(color: _C.textMuted,
-                                    fontSize: 10.5)),
+                                DateFormat('HH:mm').format(message.createdAt),
+                                style: TextStyle(
+                                    color: _C.textMuted, fontSize: 10.5)),
                           ),
                       ],
                     ),
@@ -3069,11 +3110,11 @@ class _VoiceInviteCardState extends State<_VoiceInviteCard> {
     }
     if (!context.mounted) return;
     context.findAncestorStateOfType<_CordHomePageState>()?._openVoiceInvite(
-      roomId: widget.roomId,
-      channelName: widget.channelName,
-      fallbackName: profile?.displayName,
-      avatarUrl: profile?.avatarUrl,
-    );
+          roomId: widget.roomId,
+          channelName: widget.channelName,
+          fallbackName: profile?.displayName,
+          avatarUrl: profile?.avatarUrl,
+        );
     if (joinedServer) {
       if (!context.mounted) return;
       await widget.onPublicServerJoined();
@@ -3081,7 +3122,10 @@ class _VoiceInviteCardState extends State<_VoiceInviteCard> {
     if (membershipNotice != null || profileNotice != null) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text([membershipNotice, profileNotice].whereType<String>().join('\n'))),
+        SnackBar(
+            content: Text([membershipNotice, profileNotice]
+                .whereType<String>()
+                .join('\n'))),
       );
     }
   }
@@ -3114,7 +3158,7 @@ class _VoiceInviteCardState extends State<_VoiceInviteCard> {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: _C.blurple.withValues(alpha: 0.12),
+          color: _C.inputBg,
           border: Border.all(color: _C.blurple),
           borderRadius: BorderRadius.circular(8),
         ),
@@ -3126,20 +3170,29 @@ class _VoiceInviteCardState extends State<_VoiceInviteCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Convite para chamada de voz',
+                  Text('Convite para chamada de voz',
                       style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13)),
+                        color: _C.textHeader,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      )),
                   Text(widget.channelName,
-                      style:
-                          TextStyle(color: _C.textMuted, fontSize: 12)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: _C.textMuted, fontSize: 12)),
+                  Text(
+                    'Toque para entrar na chamada',
+                    style: TextStyle(color: _C.textMuted, fontSize: 11),
+                  ),
                 ],
               ),
             ),
             ElevatedButton(
               onPressed: () => _join(context),
-              style: ElevatedButton.styleFrom(backgroundColor: _C.blurple),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _C.blurple,
+                foregroundColor: Colors.white,
+              ),
               child: const Text('Entrar'),
             ),
           ],
@@ -3163,6 +3216,7 @@ class _ChatArea extends StatelessWidget {
   final bool membersPanelOpen;
   final String myUserId;
   final String serverId;
+  final bool canSendMessages;
 
   const _ChatArea({
     required this.channelName,
@@ -3175,6 +3229,7 @@ class _ChatArea extends StatelessWidget {
     required this.membersPanelOpen,
     required this.myUserId,
     required this.serverId,
+    required this.canSendMessages,
   });
 
   @override
@@ -3196,14 +3251,15 @@ class _ChatArea extends StatelessWidget {
                 Expanded(
                   child: Text(displayName,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: _C.textHeader,
+                      style: TextStyle(
+                          color: _C.textHeader,
                           fontWeight: FontWeight.bold,
                           fontSize: 16)),
                 ),
                 IconButton(
                   tooltip: 'Adicionar amigo',
-                  icon: Icon(Icons.person_add_alt_1_rounded,
-                      color: _C.textMuted),
+                  icon:
+                      Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
                   onPressed: () => showDialog(
                     context: context,
                     builder: (_) => _AddFriendDialog(myUserId: myUserId),
@@ -3232,6 +3288,9 @@ class _ChatArea extends StatelessWidget {
             onSend: onSend,
             onSendMedia: onSendMedia,
             channelName: displayName,
+            enabled: canSendMessages,
+            disabledMessage:
+                'Somente administradores podem enviar mensagens neste canal.',
           ),
         ],
       ),
@@ -3470,8 +3529,7 @@ class _MessagesListState extends State<_MessagesList> {
           );
         }
         if (!snapshot.hasData) {
-          return Center(
-              child: CircularProgressIndicator(color: _C.blurple));
+          return Center(child: CircularProgressIndicator(color: _C.blurple));
         }
 
         final messages = snapshot.data!;
@@ -3588,7 +3646,8 @@ class _MessageBubble extends StatelessWidget {
                 GestureDetector(
                   onTap: () => _openProfile(context),
                   child: Text(message.senderDisplayName,
-                      style: TextStyle(color: _C.blurple,
+                      style: TextStyle(
+                          color: _C.blurple,
                           fontWeight: FontWeight.w700,
                           fontSize: 12.5)),
                 ),
@@ -3603,13 +3662,11 @@ class _MessageBubble extends StatelessWidget {
         // recebida = branco limpo com texto escuro, à esquerda.
         // Quando é SÓ MÍDIA (sem texto), a bolha é omitida por completo:
         // o card de mídia (com aspect ratio original) fala por si.
-        if (message.mediaPath != null &&
-            message.content.trim().isEmpty)
+        if (message.mediaPath != null && message.content.trim().isEmpty)
           _buildMessageBody(isMine)
         else
           Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             constraints: BoxConstraints(
                 maxWidth: MediaQuery.of(context).size.width * 0.7),
             decoration: BoxDecoration(
@@ -3726,8 +3783,7 @@ class _ChatMediaPreview extends StatelessWidget {
                           borderRadius: BorderRadius.circular(16),
                         ),
                         child: Center(
-                          child: CircularProgressIndicator(
-                              color: _C.blurple),
+                          child: CircularProgressIndicator(color: _C.blurple),
                         ),
                       ),
                 errorBuilder: (context, error, stackTrace) => Text(
@@ -3806,8 +3862,7 @@ class _ImageLightbox extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: IconButton(
-                    icon: const Icon(Icons.close_rounded,
-                        color: Colors.white),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
                     onPressed: () => Navigator.of(context).pop(),
                   ),
                 ),
@@ -3930,12 +3985,16 @@ class _MessageInputBar extends StatefulWidget {
   final VoidCallback onSend;
   final Future<void> Function(XFile) onSendMedia;
   final String channelName;
+  final bool enabled;
+  final String? disabledMessage;
 
   const _MessageInputBar(
       {required this.controller,
       required this.onSend,
       required this.onSendMedia,
-      required this.channelName});
+      required this.channelName,
+      this.enabled = true,
+      this.disabledMessage});
 
   @override
   State<_MessageInputBar> createState() => _MessageInputBarState();
@@ -3995,6 +4054,34 @@ class _MessageInputBarState extends State<_MessageInputBar> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.enabled) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            color: _C.inputBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: _C.glassBorder),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.lock_outline_rounded, color: _C.textMuted, size: 18),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  widget.disabledMessage ??
+                      'O envio de mensagens está desativado neste canal.',
+                  style: TextStyle(color: _C.textMuted, fontSize: 13),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     // Barra de input flutuante em vidro: pílula arredondada, sombra
     // difusa, borda clara e padding simétrico — placeholder e ícone de
     // enviar alinhados dentro dos limites.
@@ -4022,8 +4109,7 @@ class _MessageInputBarState extends State<_MessageInputBar> {
                         color: _C.blurple,
                       ),
                     )
-                  : Icon(Icons.add_circle_outline_rounded,
-                      color: _C.textMuted),
+                  : Icon(Icons.add_circle_outline_rounded, color: _C.textMuted),
             ),
             Expanded(
               child: TextField(
@@ -4076,6 +4162,8 @@ class _MobileChatScreen extends StatelessWidget {
   final Future<void> Function(XFile) onSendMedia;
   final String myUserId;
   final String serverId;
+  final bool requiresAdminToSend;
+  final Future<bool> adminAccessFuture;
 
   const _MobileChatScreen({
     required this.channelName,
@@ -4086,6 +4174,8 @@ class _MobileChatScreen extends StatelessWidget {
     required this.onSendMedia,
     required this.myUserId,
     required this.serverId,
+    required this.requiresAdminToSend,
+    required this.adminAccessFuture,
   });
 
   @override
@@ -4097,14 +4187,14 @@ class _MobileChatScreen extends StatelessWidget {
         elevation: 0,
         title: Text('# $displayName',
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: _C.textHeader,
+            style: TextStyle(
+                color: _C.textHeader,
                 fontWeight: FontWeight.bold,
                 fontSize: 16)),
         actions: [
           IconButton(
             tooltip: 'Adicionar amigo',
-            icon:
-                Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
+            icon: Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
             onPressed: () => showDialog(
               context: context,
               builder: (_) => _AddFriendDialog(myUserId: myUserId),
@@ -4122,12 +4212,28 @@ class _MobileChatScreen extends StatelessWidget {
               serverId: serverId,
             ),
           ),
-          _MessageInputBar(
-            controller: controller,
-            onSend: onSend,
-            onSendMedia: onSendMedia,
-            channelName: displayName,
-          ),
+          if (!requiresAdminToSend)
+            _MessageInputBar(
+              controller: controller,
+              onSend: onSend,
+              onSendMedia: onSendMedia,
+              channelName: displayName,
+            )
+          else
+            FutureBuilder<bool>(
+              future: adminAccessFuture,
+              builder: (context, snapshot) => _MessageInputBar(
+                controller: controller,
+                onSend: onSend,
+                onSendMedia: onSendMedia,
+                channelName: displayName,
+                enabled: snapshot.data == true,
+                disabledMessage: snapshot.connectionState ==
+                        ConnectionState.waiting
+                    ? 'Verificando acesso de administrador...'
+                    : 'Somente administradores podem enviar mensagens neste canal.',
+              ),
+            ),
         ],
       ),
     );
@@ -4207,12 +4313,13 @@ class _MobileFriendsScreenState extends State<_MobileFriendsScreen> {
       appBar: AppBar(
         backgroundColor: _C.chatBg,
         elevation: 0,
-        title: Text('Amigos', style: TextStyle(color: _C.textHeader, fontWeight: FontWeight.bold)),
+        title: Text('Amigos',
+            style:
+                TextStyle(color: _C.textHeader, fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
             tooltip: 'Adicionar amigo',
-            icon:
-                Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
+            icon: Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
             onPressed: () async {
               await showDialog(
                 context: context,
@@ -4239,13 +4346,15 @@ class _MobileFriendsScreenState extends State<_MobileFriendsScreen> {
               if (!snapshot.hasData) {
                 return Padding(
                   padding: const EdgeInsets.all(16),
-          child: Center(child: CircularProgressIndicator(color: _C.blurple)),
+                  child: Center(
+                      child: CircularProgressIndicator(color: _C.blurple)),
                 );
               }
               final friends = snapshot.data!;
               if (friends.isEmpty) {
                 return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Text('Nenhum amigo ainda.',
                       style: TextStyle(color: _C.textMuted)),
                 );
@@ -4266,8 +4375,7 @@ class _MobileFriendsScreenState extends State<_MobileFriendsScreen> {
                     title: Text(friend.displayName,
                         style: const TextStyle(color: Colors.white)),
                     subtitle: Text('@${friend.username}',
-                        style:
-                            TextStyle(color: _C.textMuted, fontSize: 12)),
+                        style: TextStyle(color: _C.textMuted, fontSize: 12)),
                     onTap: () => _openConversationWith(friend),
                   );
                 }).toList(),
@@ -4288,13 +4396,15 @@ class _MobileFriendsScreenState extends State<_MobileFriendsScreen> {
               if (!snapshot.hasData) {
                 return Padding(
                   padding: const EdgeInsets.all(16),
-          child: Center(child: CircularProgressIndicator(color: _C.blurple)),
+                  child: Center(
+                      child: CircularProgressIndicator(color: _C.blurple)),
                 );
               }
               final conversations = snapshot.data!;
               if (conversations.isEmpty) {
                 return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Text('Nenhuma conversa ainda.',
                       style: TextStyle(color: _C.textMuted)),
                 );
@@ -4397,7 +4507,8 @@ class _MobileDmChatScreenState extends State<_MobileDmChatScreen> {
         backgroundColor: _C.chatBg,
         elevation: 0,
         title: Text(widget.otherUser.displayName,
-            style: TextStyle(color: _C.textHeader,
+            style: TextStyle(
+                color: _C.textHeader,
                 fontWeight: FontWeight.bold,
                 fontSize: 16)),
       ),

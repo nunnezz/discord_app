@@ -6,6 +6,18 @@ import 'supabase_client.dart';
 // CHAT SERVICE
 // =========================================================================
 class ChatService {
+  static const String builtInServerId = 'default';
+  static const String globalAnnouncementsChannel = 'anúncios';
+
+  static bool canSendToChannel({
+    required String channel,
+    required String serverId,
+    required bool isAdmin,
+  }) =>
+      serverId != builtInServerId ||
+      channel != globalAnnouncementsChannel ||
+      isAdmin;
+
   /// Envia uma mensagem para um canal de um servidor. `serverId` tem
   /// como padrão `'default'` — o servidor fixo "Cord" que já existia
   /// antes do sistema de múltiplos servidores, para manter 100% de

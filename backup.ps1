@@ -1,5 +1,5 @@
 # ==============================================================================
-# BACKUP AUTOMÁTICO — Cord (Discord Clone)
+# BACKUP AUTOMÁTICO — Cord
 # Faz commit e push de todas as mudanças para o repositório remoto (GitHub/GitLab)
 # ==============================================================================
 

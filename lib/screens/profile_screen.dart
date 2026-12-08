@@ -133,7 +133,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     final myId = currentAuthUser?.id;
     if (myId == null) return;
     try {
-      await FriendService.sendFriendRequest(senderId: myId, receiverId: profile.id);
+      await FriendService.sendFriendRequest(
+          senderId: myId, receiverId: profile.id);
       _loadRelationship();
     } catch (e) {
       if (mounted) {
@@ -145,7 +146,8 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Future<void> _respondToRequest(String requestId, bool accept) async {
     try {
-      await FriendService.respondToRequest(requestId: requestId, accept: accept);
+      await FriendService.respondToRequest(
+          requestId: requestId, accept: accept);
       _loadRelationship();
     } catch (e) {
       if (mounted) {
@@ -168,8 +170,8 @@ class _ProfileScreenState extends State<ProfileScreen>
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         foregroundColor: _C.textHeader,
-        title: const Text('Perfil',
-            style: TextStyle(fontWeight: FontWeight.w700)),
+        title:
+            const Text('Perfil', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
       body: FutureBuilder<Profile>(
         future: _profileFuture,
@@ -214,7 +216,8 @@ class _ProfileScreenState extends State<ProfileScreen>
             children: [
               // ---------------- CARTÃO DE PERFIL (glass) ----------------
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
                 decoration: BoxDecoration(
                   color: _C.cardBg,
                   borderRadius: BorderRadius.circular(24),
@@ -259,11 +262,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                         fontSize: 21,
                         fontWeight: FontWeight.w800,
                       ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '@${profile.username}',
-                      style: TextStyle(color: _C.textMuted, fontSize: 13.5),
                     ),
                     if (profile.bio.isNotEmpty) ...[
                       const SizedBox(height: 10),
@@ -445,8 +443,8 @@ class _FriendActionButton extends StatelessWidget {
         switch (status) {
           case FriendshipStatus.friends:
             return Chip(
-              avatar: Icon(Icons.check_circle_rounded,
-                  color: _C.green, size: 18),
+              avatar:
+                  Icon(Icons.check_circle_rounded, color: _C.green, size: 18),
               label: Text('Vocês são amigos',
                   style: TextStyle(color: _C.textHeader)),
               backgroundColor: _C.darker,
@@ -460,7 +458,8 @@ class _FriendActionButton extends StatelessWidget {
               style: OutlinedButton.styleFrom(
                 side: BorderSide(color: _C.textMuted),
                 foregroundColor: _C.textMuted,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20)),
               ),
             );
 
@@ -470,16 +469,15 @@ class _FriendActionButton extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 ElevatedButton.icon(
-                  onPressed: () => onRespond(requestId!, true),
-                  icon: const Icon(Icons.check_rounded, size: 16),
-                  label: const Text('Aceitar pedido'),
-                  style: ElevatedButton.styleFrom(backgroundColor: _C.blurple)
-                ),
+                    onPressed: () => onRespond(requestId!, true),
+                    icon: const Icon(Icons.check_rounded, size: 16),
+                    label: const Text('Aceitar pedido'),
+                    style:
+                        ElevatedButton.styleFrom(backgroundColor: _C.blurple)),
                 const SizedBox(width: 8),
                 TextButton(
                   onPressed: () => onRespond(requestId!, false),
-                  child: Text('Recusar',
-                      style: TextStyle(color: _C.textMuted)),
+                  child: Text('Recusar', style: TextStyle(color: _C.textMuted)),
                 ),
               ],
             );
@@ -489,8 +487,7 @@ class _FriendActionButton extends StatelessWidget {
               onPressed: onSendRequest,
               icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
               label: const Text('Adicionar amigo'),
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: _C.blurple),
+              style: ElevatedButton.styleFrom(backgroundColor: _C.blurple),
             );
         }
       },
@@ -564,8 +561,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
   Future<void> _save() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('O nome de exibição não pode ficar vazio.')));
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('O nome de exibição não pode ficar vazio.')));
       return;
     }
 
@@ -573,7 +570,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     try {
       String? avatarUrl = widget.profile.avatarUrl;
       if (_pickedImage != null) {
-        avatarUrl = await ProfileService.uploadAvatar(widget.profile.id, _pickedImage!);
+        avatarUrl =
+            await ProfileService.uploadAvatar(widget.profile.id, _pickedImage!);
       }
 
       final updated = widget.profile.copyWith(
@@ -641,7 +639,10 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           const Text('Editar perfil',
-              style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold)),
           const SizedBox(height: 16),
           Center(
             child: Column(
@@ -652,15 +653,16 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                     alignment: Alignment.bottomRight,
                     children: [
                       CircleAvatar(
-                        radius: 40,
-                        backgroundColor: _C.blurple,
-                        child: _buildAvatarPreview()
-                      ),
+                          radius: 40,
+                          backgroundColor: _C.blurple,
+                          child: _buildAvatarPreview()),
                       CircleAvatar(
                         radius: 15,
                         backgroundColor: _C.darker,
                         child: Icon(
-                          _pickingImage ? Icons.hourglass_top_rounded : Icons.camera_alt_rounded,
+                          _pickingImage
+                              ? Icons.hourglass_top_rounded
+                              : Icons.camera_alt_rounded,
                           color: Colors.white,
                           size: 16,
                         ),
@@ -689,10 +691,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                   ),
                 ),
                 if (_pickedImage != null)
-                  Text(
-                    'A foto será salva ao tocar em Salvar.',
-                    style: TextStyle(color: _C.textMuted, fontSize: 12)
-                  ),
+                  Text('A foto será salva ao tocar em Salvar.',
+                      style: TextStyle(color: _C.textMuted, fontSize: 12)),
               ],
             ),
           ),
@@ -739,7 +739,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
                 ? const SizedBox(
                     width: 20,
                     height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Colors.white),
                   )
                 : const Text('Salvar'),
           ),

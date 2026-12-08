@@ -23,6 +23,7 @@ import 'voice_call_agora.dart';
 // do balão de texto normal — ver o trecho correspondente em
 // cord_home_page.dart (_DmMessagesList).
 const String kVoiceInvitePrefix = 'VOICE_CALL_INVITE::';
+const String _voiceInviteV2Prefix = 'v2::';
 const Duration kVoiceInviteLifetime = Duration(hours: 24);
 
 bool isVoiceInviteExpired(DateTime expiresAt, {DateTime? now}) =>
@@ -30,7 +31,8 @@ bool isVoiceInviteExpired(DateTime expiresAt, {DateTime? now}) =>
 
 String buildVoiceInviteMessage(
         {required String roomId, required String channelName}) =>
-    '$kVoiceInvitePrefix$roomId::$channelName';
+    '$kVoiceInvitePrefix$_voiceInviteV2Prefix'
+    '${Uri.encodeComponent(roomId)}::${Uri.encodeComponent(channelName)}';
 
 /// Faz o caminho inverso: separa `roomId` e `channelName` de dentro do
 /// conteúdo da mensagem. Retorna `null` se não for um convite válido.
@@ -43,6 +45,24 @@ String buildVoiceInviteMessage(
 ({String roomId, String channelName})? parseVoiceInviteMessage(String content) {
   if (!content.startsWith(kVoiceInvitePrefix)) return null;
   final remainder = content.substring(kVoiceInvitePrefix.length);
+
+  if (remainder.startsWith(_voiceInviteV2Prefix)) {
+    final payload = remainder.substring(_voiceInviteV2Prefix.length);
+    final separatorIndex = payload.indexOf('::');
+    if (separatorIndex == -1) return null;
+    try {
+      final roomId =
+          Uri.decodeComponent(payload.substring(0, separatorIndex));
+      final channelName =
+          Uri.decodeComponent(payload.substring(separatorIndex + 2));
+      if (roomId.isEmpty || channelName.isEmpty) return null;
+      return (roomId: roomId, channelName: channelName);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  // Convites anteriores à versão 2 não escapavam separadores no channelName.
   final separatorIndex = remainder.lastIndexOf('::');
   if (separatorIndex == -1) return null;
 
@@ -651,16 +671,54 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
     return aspect ?? _fallbackAspectRatio;
   }
 
+  Widget _waitingForRemoteVideo({required bool screenShare}) {
+    return Container(
+      color: _C.bg,
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            screenShare ? Icons.screen_share_rounded : Icons.videocam_rounded,
+            color: _C.textMuted,
+            size: 32,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            screenShare ? 'Aguardando transmissão…' : 'Aguardando vídeo…',
+            style: TextStyle(color: _C.textMuted, fontSize: 13),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _remoteVideoOrPlaceholder(int uid, Widget view) {
+    final aspect = _videoAspectByUid[uid];
+    if (aspect == null || !aspect.isFinite || aspect <= 0) {
+      return _waitingForRemoteVideo(screenShare: false);
+    }
+    return ClipRect(child: view);
+  }
+
   /// Envelopa a vista do compartilhamento em Center + AspectRatio (quando
   /// a proporção é conhecida) dentro de um fundo escuro — sem esticar a
   /// imagem em nenhum contêiner.
   Widget _wrapScreenShareView(Widget view, int? uid) {
+    if (uid != null) {
+      final aspect = _videoAspectByUid[uid];
+      if (aspect == null || !aspect.isFinite || aspect <= 0) {
+        return _waitingForRemoteVideo(screenShare: true);
+      }
+    }
+
     return Container(
-      color: Colors.black,
+      color: _C.bg,
       alignment: Alignment.center,
       child: AspectRatio(
         aspectRatio: _screenShareAspectRatio(uid),
-        child: view,
+        child: ClipRect(child: view),
       ),
     );
   }
@@ -994,19 +1052,25 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
                                 if (participant.cameraOn &&
                                     participant.agoraUid != null) {
                                   secondaryVideoView =
-                                      _voiceService.remoteVideoView(
+                                      _remoteVideoOrPlaceholder(
                                     participant.agoraUid!,
-                                    widget.roomId,
-                                    localUid: _localAgoraUid!,
+                                    _voiceService.remoteVideoView(
+                                      participant.agoraUid!,
+                                      widget.roomId,
+                                      localUid: _localAgoraUid!,
+                                    ),
                                   );
                                 }
                               } else if (_localAgoraUid != null &&
                                   participant.cameraOn &&
                                   participant.agoraUid != null) {
-                                videoView = _voiceService.remoteVideoView(
+                                videoView = _remoteVideoOrPlaceholder(
                                   participant.agoraUid!,
-                                  widget.roomId,
-                                  localUid: _localAgoraUid!,
+                                  _voiceService.remoteVideoView(
+                                    participant.agoraUid!,
+                                    widget.roomId,
+                                    localUid: _localAgoraUid!,
+                                  ),
                                 );
                               }
                               return _ParticipantTile(
@@ -1453,7 +1517,7 @@ class _CallActionButtonState extends State<_CallActionButton> {
         : (widget.isActive ? Colors.white : _C.darker);
     final Color iconColor = widget.isDisconnect
         ? Colors.white
-        : (widget.isActive ? Colors.black : Colors.white);
+        : (widget.isActive ? Colors.black : _C.textHeader);
 
     return Tooltip(
       message: widget.tooltip,
@@ -1472,6 +1536,9 @@ class _CallActionButtonState extends State<_CallActionButton> {
               color: bgColor,
               borderRadius:
                   BorderRadius.circular(widget.isDisconnect ? 26 : 16),
+              border: widget.isDisconnect
+                  ? null
+                  : Border.all(color: _C.divider),
             ),
             alignment: Alignment.center,
             child: Icon(widget.icon, color: iconColor, size: 24),

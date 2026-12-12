@@ -40,7 +40,7 @@ class _FriendSearchModalState extends State<FriendSearchModal> {
       _requestSent = false;
     });
 
-    final result = await ProfileService.searchByUsername(query);
+    final result = await ProfileService.searchByName(query);
 
     if (!mounted) return;
     setState(() {
@@ -62,7 +62,8 @@ class _FriendSearchModalState extends State<FriendSearchModal> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Você já enviou um pedido para este usuário.')),
+          const SnackBar(
+              content: Text('Você já enviou um pedido para este usuário.')),
         );
       }
     }
@@ -80,10 +81,13 @@ class _FriendSearchModalState extends State<FriendSearchModal> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text('Adicionar amigo',
-                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold)),
             const SizedBox(height: 4),
             const Text(
-              'Você pode adicionar amigos pelo nome de usuário do Cord.',
+              'Busque pelo nome de exibição ou nome de usuário do Cord.',
               style: TextStyle(color: _C.textMuted, fontSize: 13),
             ),
             const SizedBox(height: 16),
@@ -93,7 +97,7 @@ class _FriendSearchModalState extends State<FriendSearchModal> {
               style: const TextStyle(color: Colors.white),
               onSubmitted: (_) => _search(),
               decoration: InputDecoration(
-                hintText: 'Digite um nome de usuário',
+                hintText: 'Nome de exibição ou usuário',
                 hintStyle: const TextStyle(color: _C.textMuted),
                 suffixIcon: IconButton(
                   icon: const Icon(Icons.search_rounded, color: _C.blurple),
@@ -110,11 +114,12 @@ class _FriendSearchModalState extends State<FriendSearchModal> {
                 color: _C.error,
                 text: 'Usuário não encontrado.',
               ),
-            if (!_searching && _foundProfile != null) _FoundProfileTile(
-              profile: _foundProfile!,
-              requestSent: _requestSent,
-              onAdd: _sendRequest,
-            ),
+            if (!_searching && _foundProfile != null)
+              _FoundProfileTile(
+                profile: _foundProfile!,
+                requestSent: _requestSent,
+                onAdd: _sendRequest,
+              ),
           ],
         ),
       ),
@@ -126,7 +131,8 @@ class _ResultMessage extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String text;
-  const _ResultMessage({required this.icon, required this.color, required this.text});
+  const _ResultMessage(
+      {required this.icon, required this.color, required this.text});
 
   @override
   Widget build(BuildContext context) {
@@ -164,8 +170,9 @@ class _FoundProfileTile extends StatelessWidget {
           CircleAvatar(
             radius: 20,
             backgroundColor: _C.blurple,
-            backgroundImage:
-                profile.avatarUrl != null ? NetworkImage(profile.avatarUrl!) : null,
+            backgroundImage: profile.avatarUrl != null
+                ? NetworkImage(profile.avatarUrl!)
+                : null,
             child: profile.avatarUrl == null
                 ? Text(profile.displayName[0].toUpperCase(),
                     style: const TextStyle(color: Colors.white))
@@ -177,14 +184,14 @@ class _FoundProfileTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(profile.displayName,
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                Text('@${profile.username}',
-                    style: const TextStyle(color: _C.textMuted, fontSize: 12)),
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold)),
               ],
             ),
           ),
           if (requestSent)
-            const Text('Pedido enviado', style: TextStyle(color: _C.green, fontSize: 12))
+            const Text('Pedido enviado',
+                style: TextStyle(color: _C.green, fontSize: 12))
           else
             ElevatedButton(
               onPressed: onAdd,

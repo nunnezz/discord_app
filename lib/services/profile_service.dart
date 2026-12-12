@@ -40,8 +40,9 @@ class ProfileService {
     } catch (_) {
       // Segue sem dado inicial — a stream abaixo pode trazer depois.
     }
-    await for (final rows
-        in supabase.from('profiles').stream(primaryKey: ['id']).eq('id', userId)) {
+    await for (final rows in supabase
+        .from('profiles')
+        .stream(primaryKey: ['id']).eq('id', userId)) {
       if (rows.isEmpty) {
         if (lastKnown != null) yield lastKnown; // mantém o último conhecido
         continue;
@@ -100,19 +101,30 @@ class ProfileService {
     return '$publicUrl?v=${DateTime.now().microsecondsSinceEpoch}';
   }
 
-  /// Usado na tela de busca de amigos: procura por nome de usuário exato
-  /// ou parcial (case-insensitive). Retorna `null` se não encontrar.
-  static Future<Profile?> searchByUsername(String username) async {
-    final normalized = username.trim().toLowerCase().replaceAll('@', '');
-    if (normalized.isEmpty) return null;
+  /// Procura primeiro pelo nome de exibição que a pessoa cadastrou/editou.
+  /// O username continua aceito como alternativa para contas antigas.
+  static Future<Profile?> searchByName(String query) async {
+    final name = query.trim();
+    if (name.isEmpty) return null;
 
-    final rows = await supabase
+    final nameRows = await supabase
         .from('profiles')
         .select()
-        .ilike('username', normalized)
+        .ilike('display_name', name)
         .limit(1);
 
-    if (rows.isEmpty) return null;
-    return Profile.fromMap(rows.first);
+    if (nameRows.isNotEmpty) return Profile.fromMap(nameRows.first);
+
+    final username = name.replaceAll('@', '').toLowerCase();
+    if (username.isEmpty) return null;
+
+    final usernameRows = await supabase
+        .from('profiles')
+        .select()
+        .ilike('username', username)
+        .limit(1);
+
+    if (usernameRows.isEmpty) return null;
+    return Profile.fromMap(usernameRows.first);
   }
 }

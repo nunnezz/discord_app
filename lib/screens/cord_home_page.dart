@@ -3323,9 +3323,9 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
   }
 
   Future<void> _handleAddFriend() async {
-    final username = _usernameController.text.trim();
-    if (username.isEmpty) {
-      setState(() => _errorMessage = 'Digite um nome de usuário.');
+    final name = _usernameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _errorMessage = 'Digite um nome de exibição ou usuário.');
       return;
     }
 
@@ -3335,7 +3335,7 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
     });
 
     try {
-      final profile = await ProfileService.searchByUsername(username);
+      final profile = await ProfileService.searchByName(name);
 
       if (profile == null) {
         setState(() {
@@ -3363,7 +3363,7 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
             content:
-                Text('Pedido de amizade enviado para @${profile.username}!')),
+                Text('Pedido de amizade enviado para ${profile.displayName}!')),
       );
     } catch (e) {
       setState(() {
@@ -3392,6 +3392,11 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
                     color: Colors.white,
                     fontSize: 18,
                     fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(
+              'Busque pelo nome de exibição ou nome de usuário do Cord.',
+              style: TextStyle(color: _C.textMuted, fontSize: 13),
+            ),
             const SizedBox(height: 16),
             TextField(
               controller: _usernameController,
@@ -3399,7 +3404,7 @@ class _AddFriendDialogState extends State<_AddFriendDialog> {
               style: const TextStyle(color: Colors.white),
               onSubmitted: (_) => _handleAddFriend(),
               decoration: InputDecoration(
-                hintText: 'Nome de usuário',
+                hintText: 'Nome de exibição ou usuário',
                 hintStyle: TextStyle(color: _C.textMuted),
                 filled: true,
                 fillColor: _C.chatBg,

@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 
 import 'supabase_client.dart';
-import 'web_activity_stub.dart'
-    if (dart.library.html) 'web_activity_web.dart';
+import 'web_activity_stub.dart' if (dart.library.html) 'web_activity_web.dart';
 
 /// ===========================================================================
 /// GERENCIAMENTO INTELIGENTE DE CONEXÕES REALTIME
@@ -50,6 +49,7 @@ class RealtimeLifecycleService with WidgetsBindingObserver {
   Timer? _tickTimer; // verificador periódico único
   DateTime _lastDisconnectAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _disconnected = false;
+  int _activeVoiceCalls = 0;
   WebActivityHooks? _webHooks;
 
   /// Chamado SEMPRE que o serviço reconecta o Realtime (volta de aba
@@ -60,6 +60,16 @@ class RealtimeLifecycleService with WidgetsBindingObserver {
 
   /// True se o Realtime está atualmente desconectado por economia.
   bool get isDisconnected => _disconnected;
+
+  /// Mantém o Presence da chamada ativo quando a janela fica minimizada.
+  void retainVoiceCallConnection() => _activeVoiceCalls++;
+
+  /// Libera a conexão preservada quando a chamada é encerrada.
+  void releaseVoiceCallConnection() {
+    if (_activeVoiceCalls > 0) _activeVoiceCalls--;
+  }
+
+  bool get hasActiveVoiceCall => _activeVoiceCalls > 0;
 
   void init() {
     if (_initialized || _disposed) return;
@@ -86,7 +96,7 @@ class RealtimeLifecycleService with WidgetsBindingObserver {
   void markActivity() => _lastInteraction = DateTime.now();
 
   void _tick() {
-    if (_disposed || _disconnected) return;
+    if (_disposed || _disconnected || hasActiveVoiceCall) return;
     final now = DateTime.now();
 
     // AFK?

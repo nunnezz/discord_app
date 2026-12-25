@@ -10,6 +10,7 @@ import '../config/app_config.dart';
 import '../models/models.dart';
 import '../services/dm_service.dart';
 import '../services/friend_service.dart';
+import '../services/realtime_lifecycle_service.dart';
 import '../services/supabase_client.dart';
 import '../theme/app_theme.dart';
 import 'voice_call_agora.dart';
@@ -51,8 +52,7 @@ String buildVoiceInviteMessage(
     final separatorIndex = payload.indexOf('::');
     if (separatorIndex == -1) return null;
     try {
-      final roomId =
-          Uri.decodeComponent(payload.substring(0, separatorIndex));
+      final roomId = Uri.decodeComponent(payload.substring(0, separatorIndex));
       final channelName =
           Uri.decodeComponent(payload.substring(separatorIndex + 2));
       if (roomId.isEmpty || channelName.isEmpty) return null;
@@ -312,6 +312,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   @override
   void initState() {
     super.initState();
+    RealtimeLifecycleService.instance.retainVoiceCallConnection();
     WidgetsBinding.instance.addObserver(this);
     _joinEverything();
   }
@@ -321,8 +322,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   /// máximas de codificação respeitando a nova orientação.
   @override
   void didChangeMetrics() {
-    final isPortrait = MediaQuery.of(context).size.height >=
-        MediaQuery.of(context).size.width;
+    final isPortrait =
+        MediaQuery.of(context).size.height >= MediaQuery.of(context).size.width;
     _voiceService.updateScreenDimensionsForOrientation(isPortrait: isPortrait);
   }
 
@@ -351,18 +352,15 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
       final status = e.status;
       final details = e.reasonPhrase ?? e.toString();
       debugPrint('[agora-token] FALHA status=$status detalhe=$details');
-      throw StateError(
-          'Falha ao obter o token: status $status — $details');
+      throw StateError('Falha ao obter o token: status $status — $details');
     }
 
     // `res.data` pode ser Map<String,dynamic> ou String JSON.
-    final dynamic data = res.data is String
-        ? jsonDecode(res.data as String)
-        : res.data;
+    final dynamic data =
+        res.data is String ? jsonDecode(res.data as String) : res.data;
     if (data is! Map) {
       debugPrint('[agora-token] resposta inesperada (não é objeto)');
-      throw StateError(
-          'Falha ao obter o token: resposta inesperada da função');
+      throw StateError('Falha ao obter o token: resposta inesperada da função');
     }
 
     final err = data['error'];
@@ -450,7 +448,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
           // Eco próprio: o screenUid LOCAL (conexão extra de tela) chega
           // aqui como se fosse outro participante — ignorar, para não
           // criar tile/quadro nem ouvir o próprio compartilhamento.
-          if (!kIsWeb && _localScreenAgoraUid != null && uid == _localScreenAgoraUid) {
+          if (!kIsWeb &&
+              _localScreenAgoraUid != null &&
+              uid == _localScreenAgoraUid) {
             return;
           }
           setState(() => _remoteUids.add(uid));
@@ -472,7 +472,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         },
         onScreenShareStateChanged: (sharing) async {
           if (!mounted) return;
-          if (_screenSharing != sharing) setState(() => _screenSharing = sharing);
+          if (_screenSharing != sharing)
+            setState(() => _screenSharing = sharing);
           // Força reconstruir o tile de preview local — sem isso, o Agora
           // às vezes não associa o VideoView ao stream de tela no web.
           setState(() {});
@@ -496,8 +497,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
             setState(() => _screenShareWarning = description);
             return;
           }
-          setState(() => _errorMessage =
-              'Erro do Agora: $description '
+          setState(() => _errorMessage = 'Erro do Agora: $description '
               '(tokenLen=$_debugTokenLen, voiceUid=$_debugVoiceUid, '
               'appIdLen=${AppConfig.agoraAppId.length})');
         },
@@ -746,7 +746,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
     // Regra de exclusividade: um único AgoraVideoView por uid. Se este
     // uid já está no quadro do grid, retire-o (placeholder) ANTES de
     // abrir a tela cheia.
-    final hadGridUid = fullscreenUid != null && _gridScreenShareUid == fullscreenUid;
+    final hadGridUid =
+        fullscreenUid != null && _gridScreenShareUid == fullscreenUid;
     if (fullscreenUid != null) {
       debugPrint('[call] abrir tela cheia uid=$fullscreenUid');
       setState(() {
@@ -770,49 +771,49 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
         builder: (dialogContext, dialogSetState) {
           _fullscreenDialogRebuild = dialogSetState;
           return Dialog.fullscreen(
-          backgroundColor: Colors.black,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              // Reativo: usa o tamanho atual do uid (fallback 16/9).
-              _wrapScreenShareView(streamView, fullscreenUid),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                child: Container(
-                  color: Colors.black54,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.screen_share_rounded,
-                          color: Colors.white),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Transmissão de ${participant.displayName}',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.w600,
+            backgroundColor: Colors.black,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                // Reativo: usa o tamanho atual do uid (fallback 16/9).
+                _wrapScreenShareView(streamView, fullscreenUid),
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: SafeArea(
+                    child: Container(
+                      color: Colors.black54,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.screen_share_rounded,
+                              color: Colors.white),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Transmissão de ${participant.displayName}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                          IconButton(
+                            tooltip: 'Voltar à chamada',
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            icon: const Icon(Icons.close_rounded,
+                                color: Colors.white),
+                          ),
+                        ],
                       ),
-                      IconButton(
-                        tooltip: 'Voltar à chamada',
-                        onPressed: () => Navigator.of(dialogContext).pop(),
-                        icon: const Icon(Icons.close_rounded,
-                            color: Colors.white),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ),
-            ],
-          ),
-        );
+          );
         },
       ),
     );
@@ -875,6 +876,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    RealtimeLifecycleService.instance.releaseVoiceCallConnection();
     // Se o host remover o overlay sem passar pelo botão de desconectar,
     // ainda assim liberamos o microfone/câmera e saímos do Presence.
     _voiceService.leaveChannel();
@@ -1159,12 +1161,14 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
                   padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
                   child: Row(
                     children: [
-                      Icon(Icons.volume_up_rounded, color: _C.textMuted, size: 18),
+                      Icon(Icons.volume_up_rounded,
+                          color: _C.textMuted, size: 18),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           widget.channelName,
-                          style: TextStyle(color: _C.textHeader,
+                          style: TextStyle(
+                            color: _C.textHeader,
                             fontWeight: FontWeight.w600,
                           ),
                           overflow: TextOverflow.ellipsis,
@@ -1173,7 +1177,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen>
                       IconButton(
                         tooltip: 'Voltar à chamada',
                         onPressed: () => setState(() => _isMinimized = false),
-                        icon: Icon(Icons.open_in_full_rounded, color: _C.textMuted),
+                        icon: Icon(Icons.open_in_full_rounded,
+                            color: _C.textMuted),
                       ),
                     ],
                   ),
@@ -1248,8 +1253,8 @@ class _CallTopBar extends StatelessWidget {
     return Container(
       height: 56,
       padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: _C.divider))),
+      decoration:
+          BoxDecoration(border: Border(bottom: BorderSide(color: _C.divider))),
       child: Row(
         children: [
           Icon(Icons.volume_up_rounded, color: _C.textMuted, size: 20),
@@ -1257,26 +1262,28 @@ class _CallTopBar extends StatelessWidget {
           Expanded(
             child: Text(channelName,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: _C.textHeader,
+                style: TextStyle(
+                    color: _C.textHeader,
                     fontWeight: FontWeight.bold,
                     fontSize: 16)),
           ),
           IconButton(
             tooltip: 'Convidar amigos',
-            icon:
-                Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
+            icon: Icon(Icons.person_add_alt_1_rounded, color: _C.textMuted),
             onPressed: onInvite,
           ),
           IconButton(
             tooltip: 'Minimizar chamada e continuar usando o app',
-            icon: Icon(Icons.picture_in_picture_alt_rounded, color: _C.textMuted),
+            icon:
+                Icon(Icons.picture_in_picture_alt_rounded, color: _C.textMuted),
             onPressed: onMinimize,
           ),
           const SizedBox(width: 4),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
             decoration: BoxDecoration(
-              color: (connecting ? Colors.orange : _C.green).withValues(alpha: 0.15),
+              color: (connecting ? Colors.orange : _C.green)
+                  .withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(20),
               border: Border.all(color: connecting ? Colors.orange : _C.green),
             ),
@@ -1331,7 +1338,8 @@ class _ParticipantTile extends StatelessWidget {
                     color: _C.bg,
                     alignment: Alignment.center,
                     child: videoView ??
-                        Icon(Icons.videocam_rounded, color: _C.textMuted, size: 42),
+                        Icon(Icons.videocam_rounded,
+                            color: _C.textMuted, size: 42),
                   )
                 : Container(
                     color: _C.card,
@@ -1445,8 +1453,8 @@ class _CallControlBar extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 20),
-      decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: _C.divider))),
+      decoration:
+          BoxDecoration(border: Border(top: BorderSide(color: _C.divider))),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -1536,9 +1544,8 @@ class _CallActionButtonState extends State<_CallActionButton> {
               color: bgColor,
               borderRadius:
                   BorderRadius.circular(widget.isDisconnect ? 26 : 16),
-              border: widget.isDisconnect
-                  ? null
-                  : Border.all(color: _C.divider),
+              border:
+                  widget.isDisconnect ? null : Border.all(color: _C.divider),
             ),
             alignment: Alignment.center,
             child: Icon(widget.icon, color: iconColor, size: 24),
@@ -1634,16 +1641,15 @@ class _InviteFriendsDialogState extends State<_InviteFriendsDialog> {
                     if (!snapshot.hasData) {
                       return const Padding(
                         padding: EdgeInsets.symmetric(vertical: 24),
-                        child: Center(
-                            child:
-                                CircularProgressIndicator()),
+                        child: Center(child: CircularProgressIndicator()),
                       );
                     }
                     final friends = snapshot.data!;
                     if (friends.isEmpty) {
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 24),
-                        child: Text('Vocï¿½ ainda nï¿½o tem amigos adicionados.',
+                        child: Text(
+                            'Vocï¿½ ainda nï¿½o tem amigos adicionados.',
                             style: TextStyle(color: _C.textMuted)),
                       );
                     }
@@ -1671,7 +1677,8 @@ class _InviteFriendsDialogState extends State<_InviteFriendsDialog> {
                           title: Text(friend.displayName,
                               style: const TextStyle(color: Colors.white)),
                           subtitle: Text('@${friend.username}',
-                              style: TextStyle(color: _C.textMuted, fontSize: 12)),
+                              style:
+                                  TextStyle(color: _C.textMuted, fontSize: 12)),
                           trailing: invited
                               ? Icon(Icons.check_circle_rounded,
                                   color: _C.green)
@@ -1684,8 +1691,7 @@ class _InviteFriendsDialogState extends State<_InviteFriendsDialog> {
                                   : OutlinedButton(
                                       onPressed: () => _invite(friend),
                                       style: OutlinedButton.styleFrom(
-                                        side:
-                                            BorderSide(color: _C.blurple),
+                                        side: BorderSide(color: _C.blurple),
                                       ),
                                       child: Text('Convidar',
                                           style: TextStyle(color: _C.blurple)),
@@ -1701,8 +1707,7 @@ class _InviteFriendsDialogState extends State<_InviteFriendsDialog> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: Text('Fechar',
-                      style: TextStyle(color: _C.textMuted)),
+                  child: Text('Fechar', style: TextStyle(color: _C.textMuted)),
                 ),
               ),
             ],
@@ -1712,6 +1717,3 @@ class _InviteFriendsDialogState extends State<_InviteFriendsDialog> {
     );
   }
 }
-
-
-

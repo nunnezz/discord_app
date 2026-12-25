@@ -107,24 +107,44 @@ class ProfileService {
     final name = query.trim();
     if (name.isEmpty) return null;
 
-    final nameRows = await supabase
+    final displayNameRows = await supabase
         .from('profiles')
         .select()
         .ilike('display_name', name)
         .limit(1);
 
-    if (nameRows.isNotEmpty) return Profile.fromMap(nameRows.first);
+    if (displayNameRows.isNotEmpty) {
+      return Profile.fromMap(displayNameRows.first);
+    }
 
     final username = name.replaceAll('@', '').toLowerCase();
-    if (username.isEmpty) return null;
+    if (username.isNotEmpty) {
+      final usernameRows = await supabase
+          .from('profiles')
+          .select()
+          .ilike('username', username)
+          .limit(1);
 
-    final usernameRows = await supabase
+      if (usernameRows.isNotEmpty) {
+        return Profile.fromMap(usernameRows.first);
+      }
+    }
+
+    final prefixRows = await supabase
         .from('profiles')
         .select()
-        .ilike('username', username)
+        .ilike('display_name', '$name%')
         .limit(1);
 
-    if (usernameRows.isEmpty) return null;
-    return Profile.fromMap(usernameRows.first);
+    if (prefixRows.isNotEmpty) return Profile.fromMap(prefixRows.first);
+
+    final partialNameRows = await supabase
+        .from('profiles')
+        .select()
+        .ilike('display_name', '%$name%')
+        .limit(1);
+
+    if (partialNameRows.isEmpty) return null;
+    return Profile.fromMap(partialNameRows.first);
   }
 }
